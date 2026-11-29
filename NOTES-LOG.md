@@ -409,3 +409,8 @@ Dated history for FGT Tracker. Split off from the working notes on 2026-11-18. A
 
 ## 2026-11-25: Perfect lineup panel on the dashboard
 - Weekly Results, below the team list: "Perfect lineup" for the selected tournament, with This week / Season so far toggle (season from the 2nd event; season = money through the selected event). Left: golfer bars in point colours, ✓ on the selected team's golfers. Right: winner / season leader, selected team and my team as % of perfect, $ short, perfect picks; "Closest by picks" top 8 and how many teams have half or more (only once lineups are public). Same knapsack as `perfectLineup_` in Code.gs; numbers matched the recap on the demo data (jsdom check).
+
+## 2026-11-29: Entry deadline set; rules doc
+
+- Tom set the entry deadline (placeholder) to the start of Round 3 at The American Express: Sat Jan 23, 2027, 9:00 a.m. MT (8:00 a.m. PT guessed as first tee). `DEADLINE` in Code.gs, `CLOSES_AT` + `DEADLINE_TEXT` in config.js. The picker hides the form and shows "Entries are closed" past `CLOSES_AT`, or when the server answers `closed` (e.g. Settings B5 = Yes). Tested with jsdom (past, future, server-closed reply).
+- Players' rules and how-to-enter guide made as a Claude Doc ("FGT 2027: Rules and How to Enter", https://claude.ai/artifact/JJ6UPQj7ip5p4pGbY3MH9w), PDF exported to the project folder (not committed). Tom: no check payments, cash is fine; deadline as above.

@@ -568,6 +568,7 @@
           $("dupDlg").showModal();
           return;
         }
+        if (res && res.closed) { submitting = false; setStatus("", ""); showClosed(); return; }
         if (!res || !res.ok) throw new Error((res && res.error) || "The server rejected the entry.");
         if (res.edited) editPaid = !!res.paid;
         showThanks(body);
@@ -682,8 +683,13 @@
       });
   }
 
-  render();
-  if (editCode) loadEdit();
+  function showClosed() {
+    $("entry").hidden = true; $("linksCard").hidden = true;
+    banner('Entries are closed for the season. Follow along on the <a href="dashboard.html">2027 Tracker</a>.', "bad");
+  }
+
+  if (C.CLOSES_AT && Date.now() > Date.parse(C.CLOSES_AT)) showClosed();
+  else { render(); if (editCode) loadEdit(); }
 })();
 </script>
 <script src="sitebar.js"></script>

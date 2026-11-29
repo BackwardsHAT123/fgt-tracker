@@ -40,7 +40,7 @@ After changing `Code.gs`, redeploy it (Deploy > Manage deployments > edit > New 
 
 - The page is public, and anyone with the Apps Script URL can post to it. The script validates fields, recomputes the point total, stops formula injection, and has a honeypot field, but it can't verify a person is who they say. The per-golfer point values come from the page, so someone determined could post a fake value; check lineups against the point sheet before payouts.
 - Entries (names, phones, emails, addresses) live only in the Sheet. Keep the Sheet's sharing private. Don't commit exports of it to this repo.
-- Set `DEADLINE` in `Code.gs` to stop accepting entries automatically.
+- `DEADLINE` in `Code.gs` stops accepting entries automatically (set to the start of Round 3 at The American Express, Jan 23, 2027, 9:00 a.m. MT). Keep `CLOSES_AT` and `DEADLINE_TEXT` in `site/config.js` in step: the page shows the text and closes itself at that time.
 
 ## Safety nets (Sheet menu FGT)
 

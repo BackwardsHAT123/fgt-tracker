@@ -6,8 +6,10 @@
 
 var SHEET_NAME = 'Entries';
 var BUDGET = 25;
-// Set to a date to reject entries after it, e.g. new Date('2027-01-14T23:59:59-07:00'). null = no deadline.
-var DEADLINE = null;
+// Entries (new teams and edits) close at this moment; null = no deadline. Also reveals lineups on the dashboard.
+// Set to the start of Round 3 at The American Express: Sat Jan 23, 2027, 9:00 a.m. MT (8:00 a.m. PT, a guess
+// at the first tee time; adjust once tee times are out). Keep it in step with CLOSES_AT in site/config.js.
+var DEADLINE = new Date('2027-01-23T09:00:00-07:00');
 
 var HEADERS = [
   'Timestamp', 'Name', 'Phone', 'Email', 'Address', 'Team Name',
