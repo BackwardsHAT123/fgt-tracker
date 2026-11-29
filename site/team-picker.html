@@ -352,6 +352,9 @@
   // finished event can't be picked (Tom's rule); the server sends that list and checks it again on submit.
   var lateCode = editCode ? "" : (new URLSearchParams(location.search).get("late") || "").trim().toLowerCase();
   var blocked = new Set();
+  // Write-ins added past the "We can't find a golfer" warning (or "No, add ... anyway"): sent flagged so the
+  // commissioner sees them in the Sheet's Check Names column.
+  var unknownNames = new Set();
   function bkey(n) {
     return String(n).toLowerCase().replace(/ø/g, "o").replace(/æ/g, "ae").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
       .replace(/[^a-z0-9]/g, "");
@@ -614,6 +617,7 @@
       if (!selected.has(exact)) selected.set(exact, known);
     } else if (!Array.from(selected.keys()).some(function (k) { return k.toLowerCase() === v.toLowerCase(); })) {
       selected.set(v, 1);
+      if (force === true || prosState === "failed") unknownNames.add(v.toLowerCase());
     }
     inp.value = ""; render();
   }
@@ -683,7 +687,11 @@
       teamName: field("teamName").value.trim(),
       website: field("website").value,           // honeypot, must stay empty
       totalPoints: total(),
-      golfers: Array.from(selected.entries()).map(function (r) { return { name: r[0], points: r[1] }; }),
+      golfers: Array.from(selected.entries()).map(function (r) {
+        var g = { name: r[0], points: r[1] };
+        if (unknownNames.has(r[0].toLowerCase())) g.unknown = true;
+        return g;
+      }),
       pointsVersion: D.provisional ? "provisional" : "final",
       submittedFrom: location.href,
       late: lateCode && !editing ? lateCode : undefined
@@ -816,6 +824,7 @@
         field("name").value = en.name; field("teamName").value = en.teamName;
         field("phone").value = en.phone; field("email").value = en.email; field("address").value = en.address;
         selected.clear();
+        (en.unknown || []).forEach(function (n) { unknownNames.add(n.toLowerCase()); });
         (en.golfers || []).forEach(function (g) {
           var exact = Array.from(chipEls.keys()).find(function (k) { return k.toLowerCase() === g.name.toLowerCase(); });
           if (exact) selected.set(exact, pointsByName.get(exact.toLowerCase()));

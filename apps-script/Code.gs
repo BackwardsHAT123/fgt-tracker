@@ -27,9 +27,13 @@ var EDIT_URL = 'https://fgt-mt.com/team-picker.html?edit=';
 // and stops with a message naming any other missing header.
 var ENTRY_COLS = { time: 'Timestamp', name: 'Name', phone: 'Phone', email: 'Email', address: 'Address', team: 'Team Name',
   points: 'Points Used', count: '# Golfers', golfers: 'Golfers', key: 'Lineup Key', dup: 'Duplicate Of Row',
-  version: 'Points Version', id: 'Entry ID', paid: 'Paid', code: 'Edit Code', edited: 'Last Edited', late: 'Late Entry' };
+  version: 'Points Version', id: 'Entry ID', paid: 'Paid', code: 'Edit Code', edited: 'Last Edited', late: 'Late Entry',
+  check: 'Check Names' };
 // Columns that may be absent without stopping Set up tabs or Rebuild (added the first time they are needed).
-var OPTIONAL_COLS = ['late'];
+// Check Names: write-ins the player added past the page's "We can't find a golfer named ..." warning, so Tom can
+// look at the spelling; the cell and the row's Golfers cell are shaded yellow while it has names.
+var OPTIONAL_COLS = ['late', 'check'];
+var CHECK_SHADE = '#fff2cc';
 
 // Late entries (after the deadline), by a one-time link Tom makes from the FGT menu: team-picker.html?late=<code>.
 // Tom's rule (Nov 2026): during an event, a late team is let in with full credit; once an event has finished, a late
@@ -147,7 +151,9 @@ function doPost(e) {
     }
     if (d.action === 'links') return sendLinks_(d); // "lost your link?" form
 
-    var E = entries_(late ? ['late'] : null);
+    var wantCheck = (d.golfers || []).some(function (g) { return g && g.unknown; });
+    var addKeys = [].concat(late ? ['late'] : [], wantCheck ? ['check'] : []);
+    var E = entries_(addKeys.length ? addKeys : null);
     var editRow = 0;
     if (d.action === 'edit') {
       editRow = findByCode_(E, d.code);
@@ -162,8 +168,9 @@ function doPost(e) {
     if (digits.length < 10 || digits.length > 15) return json_({ ok: false, error: 'Invalid phone number.' });
 
     var golfers = (d.golfers || []).map(function (g) {
-      return { name: clean_(g.name), points: Number(g.points) };
+      return { name: clean_(g.name), points: Number(g.points), unknown: !!g.unknown };
     }).filter(function (g) { return g.name && g.points >= 1 && g.points <= 6; });
+    var unknownNames = golfers.filter(function (g) { return g.unknown; }).map(function (g) { return g.name; }).join(', ');
     if (!golfers.length) return json_({ ok: false, error: 'No golfers selected.' });
     if (golfers.length > 25) return json_({ ok: false, error: 'Too many golfers.' });
 
@@ -206,13 +213,14 @@ function doPost(e) {
       .map(function (g) { return g.name + ' (' + g.points + ')'; }).join(', ');
 
     var vals = { name: name, phone: phone, email: email, address: address, team: team, points: total,
-                 count: golfers.length, golfers: list, key: key, version: clean_(d.pointsVersion) };
+                 count: golfers.length, golfers: list, key: key, version: clean_(d.pointsVersion), check: unknownNames };
     if (editRow) return saveEdit_(E, editRow, vals, golfers);
 
     var entryId = Utilities.getUuid().slice(0, 8), code = newCode_();
     vals.time = new Date(); vals.id = entryId; vals.paid = false; vals.code = code;
     if (late) vals.late = late.after ? 'After ' + late.after + ' (those players blocked)' : 'During ' + late.during + ' (full credit)';
     E.sh.appendRow(E.toRow(vals));
+    shadeCheck_(E, E.sh.getLastRow(), unknownNames);
     if (late) useLate_(d.late, entryId, team);
     try { E.sh.getRange(E.sh.getLastRow(), E.c.paid).insertCheckboxes(); } catch (x) {}
 
@@ -362,8 +370,15 @@ function loadEntry_(d) {
   return json_({
     ok: true, closed: entriesClosed_(), paid: o.paid === true,
     entry: { name: plain(o.name), phone: plain(o.phone), email: plain(o.email), address: plain(o.address), teamName: plain(o.team),
-             golfers: golfersFromList_(o.golfers) }
+             golfers: golfersFromList_(o.golfers), unknown: String(o.check || '').split(', ').filter(Boolean) }
   });
+}
+
+// Yellow on the Check Names cell and the Golfers cell while the team has unchecked write-ins; cleared otherwise.
+function shadeCheck_(E, row, names) {
+  if (!E.c.check) return;
+  var bg = names ? CHECK_SHADE : null;
+  try { E.sh.getRange(row, E.c.check).setBackground(bg); E.sh.getRange(row, E.c.golfers).setBackground(bg); } catch (x) {}
 }
 
 // Replaces an entry in place. Keeps its first-entered time, Entry ID, Paid box, Edit Code and
@@ -372,6 +387,7 @@ function saveEdit_(E, row, vals, golfers) {
   var old = E.obj(E.sh.getRange(row, 1, 1, E.c.width).getValues()[0]);
   vals.edited = new Date();
   Object.keys(vals).forEach(function (k) { if (E.c[k]) E.sh.getRange(row, E.c[k]).setValue(vals[k]); });
+  shadeCheck_(E, row, vals.check);
   var entryId = old.id, code = String(old.code);
   try {
     replaceLineup_(entryId, vals.team, golfers);
@@ -1016,7 +1032,7 @@ function turnOnTimer() {
 function setupSheets() {
   // Finds the Entries columns by header (adding any that are missing at the right end). Headers are never
   // rewritten by position, so Tom's own column order is kept.
-  var E = entries_(['code', 'edited', 'late']), n = E.sh.getLastRow() - 1;
+  var E = entries_(['code', 'edited', 'late', 'check']), n = E.sh.getLastRow() - 1;
   if (E.missing.length) {
     var m = 'Stopped: the Entries tab has no column headed ' + E.missing.map(function (h) { return '"' + h + '"'; }).join(', ') +
       '. Type that header above the right column (exact name), then run Set up tabs again. Nothing was changed.';

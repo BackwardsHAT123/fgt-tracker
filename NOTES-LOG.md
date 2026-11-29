@@ -440,3 +440,7 @@ Dated history for FGT Tracker. Split off from the working notes on 2026-11-18. A
 - `tools/golfer-names.js` writes `site/data/golfer-names.json` (3,623 names from DataGolf get-player-list, "Last, Jr., First" turned into "First Last Jr."; 57 KB, 23 KB gzipped). Weekly job refreshes and commits it.
 - Picker loads it on first focus of the search or write-in box (never on page load). Write-in: listed golfer by spelling -> added; real golfer spelled right -> added as a 1-pointer with DataGolf's spelling; close to listed or other golfers -> "Did you mean" (listed first, up to 4); nothing close -> "We can't find a golfer named ... Check the spelling" with "Add anyway". If the file can't load, the old behavior applies.
 - jsdom: 29 names (Tigre Woods, Phil Mickleson, Bubba Watsen, Sergio Garica, Brooks Koepca, Dustin Jonson all caught), each check 5-45 ms in jsdom, file fetched once.
+
+## 2026-11-29: Check Names column for "add anyway" write-ins
+
+- Page flags golfers added with "Add ... anyway" (or any unlisted write-in when golfer-names.json failed to load) as `unknown:true`. Server writes them to the optional Entries column "Check Names" and shades it plus the Golfers cell #fff2cc; edits rewrite/clear it; `load` returns `entry.unknown` so an edit keeps the flags. Tests pass (server 5 new cases, page payload check).
