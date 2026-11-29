@@ -128,6 +128,8 @@
     display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); width: 100%;
     border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 3px 14px; min-height: 32px; }
   .chip:hover { border-color: var(--ink); }
+  .chip:disabled { opacity: .4; cursor: not-allowed; text-decoration: line-through; }
+  .chip:disabled:hover { border-color: var(--border); }
   .chip[aria-pressed=true] { background: var(--success); color: var(--on-success); border-color: var(--success); font-weight: 600; }
   .chip .pt { color: var(--muted); font-size: 13px; white-space: nowrap; }
   .chip[aria-pressed=true] .pt { color: inherit; opacity: .9; }
@@ -340,6 +342,16 @@
   // and saving replaces it instead of adding a new entry.
   var editCode = (new URLSearchParams(location.search).get("edit") || "").trim().toLowerCase();
   var editing = false, editPaid = false, loading = !!editCode;
+  // Late-entry link (?late=<code>, made by the commissioner after the deadline). Golfers who already played in a
+  // finished event can't be picked (Tom's rule); the server sends that list and checks it again on submit.
+  var lateCode = editCode ? "" : (new URLSearchParams(location.search).get("late") || "").trim().toLowerCase();
+  var blocked = new Set();
+  function bkey(n) {
+    return String(n).toLowerCase().replace(/ø/g, "o").replace(/æ/g, "ae").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9]/g, "");
+  }
+  function isBlocked(n) { return blocked.has(bkey(n)); }
+  if (lateCode) loading = true;
 
   var $ = function (id) { return document.getElementById(id); };
 
@@ -400,7 +412,9 @@
   function total() { var s = 0; selected.forEach(function (v) { s += v; }); return s; }
 
   function toggle(name, pts) {
-    if (selected.has(name)) selected.delete(name); else selected.set(name, pts);
+    if (selected.has(name)) selected.delete(name);
+    else if (isBlocked(name)) return;
+    else selected.set(name, pts);
     render();
   }
 
@@ -413,7 +427,10 @@
     $("overAlert").classList.toggle("show", over);
     $("overBy").textContent = Math.max(0, used - BUDGET);
     $("golferCount").textContent = selected.size + (selected.size === 1 ? " golfer" : " golfers");
-    chipEls.forEach(function (el, name) { el.setAttribute("aria-pressed", selected.has(name) ? "true" : "false"); });
+    chipEls.forEach(function (el, name) {
+      el.setAttribute("aria-pressed", selected.has(name) ? "true" : "false");
+      el.disabled = isBlocked(name) && !selected.has(name);
+    });
 
     var ul = $("team"); ul.textContent = "";
     var rows = Array.from(selected.entries()).sort(function (a, b) { return b[1] - a[1] || a[0].localeCompare(b[0]); });
@@ -466,6 +483,7 @@
   function addWriteIn() {
     var inp = $("writeIn"), v = inp.value.trim().replace(/\s+/g, " ");
     if (!v) return;
+    if (isBlocked(v)) { setStatus(v + " already played, so a late team can't pick him.", "bad"); return; }
     var known = pointsByName.get(v.toLowerCase());
     if (known) {
       // Matches a listed golfer: use the listed value, not 1 point.
@@ -544,7 +562,8 @@
       totalPoints: total(),
       golfers: Array.from(selected.entries()).map(function (r) { return { name: r[0], points: r[1] }; }),
       pointsVersion: D.provisional ? "provisional" : "final",
-      submittedFrom: location.href
+      submittedFrom: location.href,
+      late: lateCode && !editing ? lateCode : undefined
     };
   }
 
@@ -569,6 +588,13 @@
           return;
         }
         if (res && res.closed) { submitting = false; setStatus("", ""); showClosed(); return; }
+        if (res && (res.badLate || res.wait)) { submitting = false; setStatus("", ""); lateStop(res.error); return; }
+        if (res && res.blockedGolfers) {
+          res.blockedGolfers.forEach(function (g) { blocked.add(bkey(g)); selected.delete(g); });
+          submitting = false; render();
+          setStatus(res.error + " They've been taken off your team.", "bad");
+          return;
+        }
         if (!res || !res.ok) throw new Error((res && res.error) || "The server rejected the entry.");
         if (res.edited) editPaid = !!res.paid;
         showThanks(body);
@@ -589,6 +615,8 @@
       $("thanksMsg").firstChild.textContent = "Done, ";
       $("thanksTeam").nextSibling.textContent = " has been updated.";
       $("thanksLink").textContent = "We emailed you the new lineup. Your link keeps working until entries close.";
+    } else if (lateCode) {
+      $("thanksLink").textContent = "We emailed you a confirmation. Entries are closed, so this team is final.";
     }
     $("thanksPayNote").hidden = editing && editPaid;
     $("linksCard").hidden = true;
@@ -688,7 +716,31 @@
     banner('Entries are closed for the season. Follow along on the <a href="dashboard.html">2027 Tracker</a>.', "bad");
   }
 
-  if (C.CLOSES_AT && Date.now() > Date.parse(C.CLOSES_AT)) showClosed();
+  function lateStop(msg) {
+    $("entry").hidden = true; $("linksCard").hidden = true;
+    banner(esc(msg) + ' Questions? Write to <a href="mailto:FGT_MT@outlook.com">FGT_MT@outlook.com</a>.', "bad");
+  }
+
+  function loadLate() {
+    $("linksCard").hidden = true;
+    banner("Checking your late-entry link...", "info");
+    post({ action: "late", late: lateCode })
+      .then(function (res) {
+        loading = false;
+        if (!res || !res.ok) { lateStop((res && res.error) || "That late-entry link didn't work."); return; }
+        (res.blocked || []).forEach(function (g) { blocked.add(bkey(g)); });
+        banner(res.after
+          ? "Late entry approved by the commissioner. Golfers who played in " + esc(res.after) + " can't be picked, so they're crossed out (" +
+            res.blocked.length + (res.blocked.length === 1 ? " golfer" : " golfers") + "). This link works for one team."
+          : "Late entry approved by the commissioner. Your team gets full credit for " + esc(res.during || "this week's event") +
+            ". This link works for one team.", "info");
+        render();
+      })
+      .catch(function (err) { loading = false; lateStop("Couldn't check your link: " + err.message + " Reload the page to try again."); });
+  }
+
+  if (lateCode) { render(); loadLate(); }
+  else if (C.CLOSES_AT && Date.now() > Date.parse(C.CLOSES_AT)) showClosed();
   else { render(); if (editCode) loadEdit(); }
 })();
 </script>

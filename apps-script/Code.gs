@@ -27,7 +27,15 @@ var EDIT_URL = 'https://fgt-mt.com/team-picker.html?edit=';
 // and stops with a message naming any other missing header.
 var ENTRY_COLS = { time: 'Timestamp', name: 'Name', phone: 'Phone', email: 'Email', address: 'Address', team: 'Team Name',
   points: 'Points Used', count: '# Golfers', golfers: 'Golfers', key: 'Lineup Key', dup: 'Duplicate Of Row',
-  version: 'Points Version', id: 'Entry ID', paid: 'Paid', code: 'Edit Code', edited: 'Last Edited' };
+  version: 'Points Version', id: 'Entry ID', paid: 'Paid', code: 'Edit Code', edited: 'Last Edited', late: 'Late Entry' };
+// Columns that may be absent without stopping Set up tabs or Rebuild (added the first time they are needed).
+var OPTIONAL_COLS = ['late'];
+
+// Late entries (after the deadline), by a one-time link Tom makes from the FGT menu: team-picker.html?late=<code>.
+// Tom's rule (Nov 2026): during an event, a late team is let in with full credit; once an event has finished, a late
+// team may not pick any golfer who played in it (anyone in its results on the Tournaments tab), so the books for
+// past weeks never change. While a finished event's results are not posted yet, late entries wait.
+var LATE_URL = 'https://fgt-mt.com/team-picker.html?late=', LATE_DAYS = 14;
 
 // Weekly prize money for the team that wins each event (rules sheet), by event type on the Schedule tab.
 // FedExCup playoff events (FedEx St. Jude, BMW) pay $200 like Signature Events (Tom, Nov 20 2026).
@@ -117,6 +125,9 @@ function doPost(e) {
   var d;
   try { d = JSON.parse(e.postData.contents); } catch (x) { return json_({ ok: false, error: 'Bad request.' }); }
   if (d.action === 'load') return loadEntry_(d); // read only: the team behind an edit link
+  if (d.action === 'late') { // read only: is this late-entry link good, who is blocked (Tom's note stays private)
+    var li = lateInfo_(d.late); delete li.note; return json_(li);
+  }
 
   var lock = LockService.getScriptLock();
   try {
@@ -127,10 +138,16 @@ function doPost(e) {
 
     if (d.website) return json_({ ok: true }); // honeypot tripped: pretend success, store nothing
 
-    if (entriesClosed_()) return json_({ ok: false, closed: true, error: 'Entries are closed.' });
+    // A late-entry link lets one new team in after entries close (never an edit or a links request).
+    var late = null;
+    if (entriesClosed_()) {
+      if (!d.late || d.action) return json_({ ok: false, closed: true, error: 'Entries are closed.' });
+      late = lateInfo_(d.late);
+      if (!late.ok) return json_(late);
+    }
     if (d.action === 'links') return sendLinks_(d); // "lost your link?" form
 
-    var E = entries_();
+    var E = entries_(late ? ['late'] : null);
     var editRow = 0;
     if (d.action === 'edit') {
       editRow = findByCode_(E, d.code);
@@ -153,6 +170,14 @@ function doPost(e) {
     // Recompute the total here; never trust the client's number. (Per-golfer values still come from the page.)
     var total = golfers.reduce(function (s, g) { return s + g.points; }, 0);
     if (total > BUDGET) return json_({ ok: false, error: 'Team is over ' + BUDGET + ' points.' });
+
+    if (late) {
+      var blockedSet = {};
+      late.blocked.forEach(function (b) { blockedSet[fold_(b)] = true; });
+      var hit = golfers.filter(function (g) { return blockedSet[fold_(g.name)]; }).map(function (g) { return g.name; });
+      if (hit.length) return json_({ ok: false, blockedGolfers: hit,
+        error: 'Late teams can\'t pick golfers who played in ' + late.after + ': ' + hit.join(', ') + '.' });
+    }
 
     var key = golfers.map(function (g) { return fold_(g.name); }).sort().join('|');
     var teamKey = teamKey_(team);
@@ -186,7 +211,9 @@ function doPost(e) {
 
     var entryId = Utilities.getUuid().slice(0, 8), code = newCode_();
     vals.time = new Date(); vals.id = entryId; vals.paid = false; vals.code = code;
+    if (late) vals.late = late.after ? 'After ' + late.after + ' (those players blocked)' : 'During ' + late.during + ' (full credit)';
     E.sh.appendRow(E.toRow(vals));
+    if (late) useLate_(d.late, entryId, team);
     try { E.sh.getRange(E.sh.getLastRow(), E.c.paid).insertCheckboxes(); } catch (x) {}
 
     // The entry is already saved. A problem in the extra tabs must never lose it or fail the submit;
@@ -196,8 +223,18 @@ function doPost(e) {
       addStanding_(entryId, team, name, total, golfers.length);
     } catch (x) {}
     // Confirmation email. Never fails the entry (Gmail limits personal accounts to about 100 emails a day).
-    try { sendConfirmation_(email, name, team, list, total, code, false); } catch (x) {}
-    return json_({ ok: true });
+    // A late team gets no edit link: entries are closed, so the link would not work.
+    try { sendConfirmation_(email, name, team, list, total, late ? null : code, false); } catch (x) {}
+    if (late) {
+      try {
+        MailApp.sendEmail({ to: Session.getEffectiveUser().getEmail(), name: 'Fantasy Golf Tour', subject: 'FGT late entry: ' + team,
+          body: 'A late team came in by your late-entry link' + (late.note ? ' for ' + late.note : '') + '.\n\nTeam: ' + team +
+            '\nName: ' + name + '\nGolfers: ' + list + '\nPoints: ' + total + '\nRule: ' + vals.late +
+            '\n\nThe link is used up. Lineups and Standings are updated; the event scores catch up at the next results post ' +
+            '(or run FGT > Update event scores).' });
+      } catch (x) {}
+    }
+    return json_({ ok: true, late: !!late });
   } catch (err) {
     return json_({ ok: false, error: 'Server error. Please try again.' });
   } finally {
@@ -229,6 +266,81 @@ function findByCode_(E, code) {
   var codes = E.sh.getRange(2, E.c.code, last - 1, 1).getValues();
   for (var i = 0; i < codes.length; i++) if (String(codes[i][0]) === code) return i + 2;
   return 0;
+}
+
+// ---- Late entries ------------------------------------------------------------------------------
+
+// FGT menu: makes a one-time late-entry link and shows it so Tom can text or email it.
+function makeLateLink() {
+  var ui = SpreadsheetApp.getUi();
+  var r = ui.prompt('Late-entry link', 'Who is it for? (a note for you only; it is not shown to anyone)', ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK) return;
+  var code = newCode_();
+  PropertiesService.getScriptProperties().setProperty('LATE:' + code,
+    JSON.stringify({ made: new Date().toISOString(), note: String(r.getResponseText() || '').slice(0, 100), used: '' }));
+  var info = lateInfo_(code);
+  var rule = !entriesClosed_() ? 'Entries are still open, so it works like the normal entry page for now.'
+    : info.wait ? info.error
+    : info.after ? 'Right now a late team may not pick any of the ' + info.blocked.length + ' golfers who played in ' + info.after + '.'
+    : 'Right now a late team gets full credit (no event has finished yet).';
+  ui.alert('Late-entry link', LATE_URL + code + '\n\nGood for one team, for ' + LATE_DAYS + ' days. ' + rule +
+    '\n\nThe rule is checked when they submit, not now.', ui.ButtonSet.OK);
+}
+
+// {ok, during, after, blocked:[golfer names], note} for a good unused link; {ok:false, badLate:true, error} otherwise.
+function lateInfo_(code) {
+  code = String(code || '').trim().toLowerCase();
+  var raw = /^[0-9a-f]{32}$/.test(code) && PropertiesService.getScriptProperties().getProperty('LATE:' + code);
+  var rec = null; try { rec = raw ? JSON.parse(raw) : null; } catch (x) {}
+  if (!rec) return { ok: false, badLate: true, error: 'That late-entry link is not valid. Ask the commissioner for a new one.' };
+  if (rec.used) return { ok: false, badLate: true, error: 'That late-entry link has already been used. Ask the commissioner for a new one.' };
+  if (new Date() - new Date(rec.made) > LATE_DAYS * 864e5) {
+    return { ok: false, badLate: true, error: 'That late-entry link has expired. Ask the commissioner for a new one.' };
+  }
+
+  // Counting events whose finish date is before today (Mountain time) have finished, and so has any event with results.
+  var today = Utilities.formatDate(new Date(), 'America/Denver', 'yyyy-MM-dd');
+  var posted = {}, field = {};
+  var t = tab_('Tournaments');
+  if (t.getLastRow() > 1) t.getRange(2, 1, t.getLastRow() - 1, 3).getValues().forEach(function (r) {
+    var ev = String(r[0]).trim().toLowerCase(), g = String(r[2]).trim();
+    if (!ev || !g) return;
+    posted[ev] = true;
+    (field[ev] = field[ev] || []).push(g);
+  });
+  var sch = tab_('Schedule'), events = [];
+  if (sch.getLastRow() > 1) sch.getRange(2, 1, sch.getLastRow() - 1, 5).getValues().forEach(function (r) {
+    if (!r[0] || String(r[4]).trim().toLowerCase() === 'no') return;
+    var fin = r[1] instanceof Date ? Utilities.formatDate(r[1], 'America/Denver', 'yyyy-MM-dd') : String(r[1] || '').slice(0, 10);
+    events.push({ name: String(r[0]).trim(), finish: fin });
+  });
+  events.sort(function (a, b) { return a.finish < b.finish ? -1 : a.finish > b.finish ? 1 : 0; });
+
+  var done = events.filter(function (e) { return posted[e.name.toLowerCase()] || (e.finish && e.finish < today); });
+  var waiting = done.filter(function (e) { return !posted[e.name.toLowerCase()]; });
+  if (waiting.length) {
+    return { ok: false, wait: true, error: 'Late entries open again once ' + the_(waiting[0].name) +
+      ' results are posted (usually Sunday night or Monday). Please try again then.' };
+  }
+  var seen = {}, blocked = [];
+  done.forEach(function (e) {
+    (field[e.name.toLowerCase()] || []).forEach(function (g) {
+      var k = fold_(g); if (!seen[k]) { seen[k] = true; blocked.push(g); }
+    });
+  });
+  var next = events.filter(function (e) { return done.indexOf(e) < 0; })[0];
+  return { ok: true, note: rec.note || '', blocked: blocked,
+    after: done.length ? (done.length === 1 ? the_(done[0].name) : 'the ' + done.length + ' events through ' + the_(done[done.length - 1].name)) : '',
+    during: next ? the_(next.name) : '' };
+}
+
+function the_(name) { return /^the /i.test(name) ? name : 'the ' + name; }
+
+function useLate_(code, entryId, team) {
+  var p = PropertiesService.getScriptProperties(), k = 'LATE:' + String(code).trim().toLowerCase();
+  var rec = {}; try { rec = JSON.parse(p.getProperty(k) || '{}'); } catch (x) {}
+  rec.used = new Date().toISOString(); rec.entryId = entryId; rec.team = team;
+  p.setProperty(k, JSON.stringify(rec));
 }
 
 // "Scottie Scheffler (6), Chad Ramey (3)" -> [{name, points}]
@@ -366,6 +478,7 @@ function onOpen() {
     .addItem('Rebuild Lineups and Standings', 'rebuildLineupsAndStandings')
     .addItem('Send me a test confirmation email', 'sendTestConfirmation')
     .addItem('Show the edit link for the selected team', 'showEditLink')
+    .addItem('Make a late-entry link (after the deadline)', 'makeLateLink')
     .addSeparator()
     .addItem('Email me the unpaid list', 'emailUnpaidList')
     .addItem('Turn on weekly unpaid list (Mondays)', 'turnOnWeeklyUnpaidList')
@@ -903,7 +1016,7 @@ function turnOnTimer() {
 function setupSheets() {
   // Finds the Entries columns by header (adding any that are missing at the right end). Headers are never
   // rewritten by position, so Tom's own column order is kept.
-  var E = entries_(['code', 'edited']), n = E.sh.getLastRow() - 1;
+  var E = entries_(['code', 'edited', 'late']), n = E.sh.getLastRow() - 1;
   if (E.missing.length) {
     var m = 'Stopped: the Entries tab has no column headed ' + E.missing.map(function (h) { return '"' + h + '"'; }).join(', ') +
       '. Type that header above the right column (exact name), then run Set up tabs again. Nothing was changed.';
@@ -1232,7 +1345,9 @@ function entries_(addKeys) {
   var c = {}, missing = [];
   Object.keys(ENTRY_COLS).forEach(function (k) {
     var i = head.indexOf(ENTRY_COLS[k].toLowerCase());
-    if (i < 0 && !(addKeys && addKeys.indexOf(k) >= 0)) { c[k] = 0; missing.push(ENTRY_COLS[k]); return; }
+    var canAdd = addKeys && addKeys.indexOf(k) >= 0;
+    if (i < 0 && !canAdd && OPTIONAL_COLS.indexOf(k) >= 0) { c[k] = 0; return; }
+    if (i < 0 && !canAdd) { c[k] = 0; missing.push(ENTRY_COLS[k]); return; }
     if (i < 0) {
       width++; head.push(ENTRY_COLS[k].toLowerCase());
       sh.getRange(1, width).setValue(ENTRY_COLS[k]).setFontWeight('bold');
