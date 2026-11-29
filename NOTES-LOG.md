@@ -434,3 +434,9 @@ Dated history for FGT Tracker. Split off from the working notes on 2026-11-18. A
 
 - Entry page: a write-in or a search with no match that is close to a listed golfer shows "Did you mean: Shane Lowry (2 pts)" buttons; the write-in also offers "No, add ... as a 1-pointer". Matching ignores case, accents, dots and spaces; edit distance on the full name (1-3 edits by length, a swapped letter pair = 1) or on the last name alone (first initial must match if a first name was typed). Up to 3 suggestions. A write-in that matches a listed golfer apart from spacing/punctuation is added as that golfer.
 - jsdom check on 20 names: Shane Lawry, Lowrey, Scotty Scheffler, Xander Schauffle, Colin Morikowa, Hideki Matsuyma, Tommy Fleetwod, Siwoo Kim, Ludvig Aaberg, Rasmus Hojgard, Jordan Speith (also offers Jordan Smith), Justin Tomas, Sam Burnes all suggested correctly; Joe Bloggs / Tiger Woods (not listed) added straight as 1-pointers. Only listed golfers are known, so a misspelled unlisted golfer is still not caught.
+
+## 2026-11-29: Write-ins checked against every DataGolf golfer
+
+- `tools/golfer-names.js` writes `site/data/golfer-names.json` (3,623 names from DataGolf get-player-list, "Last, Jr., First" turned into "First Last Jr."; 57 KB, 23 KB gzipped). Weekly job refreshes and commits it.
+- Picker loads it on first focus of the search or write-in box (never on page load). Write-in: listed golfer by spelling -> added; real golfer spelled right -> added as a 1-pointer with DataGolf's spelling; close to listed or other golfers -> "Did you mean" (listed first, up to 4); nothing close -> "We can't find a golfer named ... Check the spelling" with "Add anyway". If the file can't load, the old behavior applies.
+- jsdom: 29 names (Tigre Woods, Phil Mickleson, Bubba Watsen, Sergio Garica, Brooks Koepca, Dustin Jonson all caught), each check 5-45 ms in jsdom, file fetched once.

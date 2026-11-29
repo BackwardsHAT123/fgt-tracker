@@ -476,36 +476,68 @@
     return d[m][n];
   }
   function lastOf(k) { return k.replace(/ (jr|sr|ii|iii|iv)$/, "").split(" ").pop(); }
-  // Up to 3 listed golfers close to what was typed (full name, or last name alone), best first.
-  function closeGolfers(typed) {
+  function entryOf(name) { var k = fkey(name); return { name: name, k: k, ks: k.replace(/ /g, ""), last: lastOf(k) }; }
+  var listedIdx = Array.from(chipEls.keys()).map(entryOf);
+  var listedKeys = new Set(listedIdx.map(function (e) { return e.k; }));
+  // Every golfer DataGolf tracks (site/data/golfer-names.json, ~3,600 names, ~23 KB), so write-ins that are not on
+  // the point list can be checked too. Fetched once, the first time someone uses the search or write-in box.
+  var pros = null, prosState = "";   // "" | "loading" | "ok" | "failed"
+  var prosWaiters = [];
+  function loadPros(cb) {
+    if (prosState === "ok" || prosState === "failed") { if (cb) cb(); return; }
+    if (cb) prosWaiters.push(cb);
+    if (prosState === "loading") return;
+    prosState = "loading";
+    var done = function (ok) { prosState = ok ? "ok" : "failed"; var w = prosWaiters; prosWaiters = []; w.forEach(function (f) { f(); }); };
+    fetch("data/golfer-names.json").then(function (r) { if (!r.ok) throw 0; return r.json(); })
+      .then(function (j) {
+        pros = (j.names || []).filter(function (n) { return !listedKeys.has(fkey(n)); }).map(entryOf);
+        done(pros.length > 0);
+      })
+      .catch(function () { done(false); });
+  }
+  function score(q, qs, qLast, qHasFirst, e) {
+    if (Math.abs(qs.length - e.ks.length) > 3 && Math.abs(qLast.length - e.last.length) > 2) return 99;
+    var full = Math.min(lev(q, e.k), lev(qs, e.ks));
+    var allow = qs.length <= 5 ? 1 : qs.length <= 10 ? 2 : 3;
+    if (full <= allow) return full;
+    if (qLast.length >= 4) {
+      var dl = lev(qLast, e.last), lAllow = qLast.length <= 5 ? 1 : 2;
+      // Last name close, and the first name (if typed) starts the same.
+      if (dl <= lAllow && (!qHasFirst || q[0] === e.k[0])) return dl + 0.5;
+    }
+    return 99;
+  }
+  // Golfers close to what was typed (full name, or last name alone), best first: listed golfers first,
+  // then other pros (1-pointers). Each result is {name, pts}.
+  function closeGolfers(typed, max) {
     var q = fkey(typed); if (q.length < 3) return [];
     var qs = q.replace(/ /g, ""), qLast = lastOf(q), qHasFirst = q.indexOf(" ") > 0;
-    var out = [];
-    chipEls.forEach(function (el, name) {
-      var k = fkey(name), ks = k.replace(/ /g, ""), last = lastOf(k);
-      var full = Math.min(lev(q, k), lev(qs, ks));
-      var allow = qs.length <= 5 ? 1 : qs.length <= 10 ? 2 : 3;
-      var score = full <= allow ? full : 99;
-      if (score === 99 && qLast.length >= 4) {
-        var dl = lev(qLast, last), lAllow = qLast.length <= 5 ? 1 : 2;
-        // Last name close, and the first name (if typed) starts the same.
-        if (dl <= lAllow && (!qHasFirst || q[0] === k[0])) score = dl + 0.5;
-      }
-      if (score < 99) out.push({ name: name, score: score });
-    });
-    out.sort(function (a, b) { return a.score - b.score || a.name.localeCompare(b.name); });
-    return out.slice(0, 3).map(function (o) { return o.name; });
+    function near(list, pts) {
+      var out = [];
+      list.forEach(function (e) { var sc = score(q, qs, qLast, qHasFirst, e); if (sc < 99) out.push({ name: e.name, sc: sc }); });
+      out.sort(function (a, b) { return a.sc - b.sc || a.name.localeCompare(b.name); });
+      return out.map(function (o) { return { name: o.name, pts: pts ? pts(o.name) : 1, sc: o.sc }; });
+    }
+    var a = near(listedIdx, function (n) { return pointsByName.get(n.toLowerCase()); }).slice(0, 3);
+    var b = pros ? near(pros).slice(0, 3) : [];
+    return a.concat(b).sort(function (x, y) { return x.sc - y.sc; }).slice(0, max || 4);
   }
-  function pickBtn(name, onPick) {
+  function proExact(typed) {
+    var k = fkey(typed);
+    var hit = pros && pros.find(function (e) { return e.k === k || e.ks === k.replace(/ /g, ""); });
+    return hit ? hit.name : "";
+  }
+  function pickBtn(g, onPick) {
     var b = document.createElement("button"); b.type = "button"; b.className = "btn secondary sm";
-    var pts = pointsByName.get(name.toLowerCase());
-    b.textContent = name + " (" + pts + " pt" + (pts > 1 ? "s" : "") + ")";
-    b.addEventListener("click", function () { onPick(name, pts); });
+    b.textContent = g.name + " (" + g.pts + " pt" + (g.pts > 1 ? "s" : "") + ")";
+    b.addEventListener("click", function () { onPick(g.name, g.pts); });
     return b;
   }
   function addListed(name, pts) {
     if (isBlocked(name)) { setStatus(name + " already played, so a late team can't pick him.", "bad"); return; }
-    if (!selected.has(name)) selected.set(name, pts);
+    var dupe = Array.from(selected.keys()).some(function (k) { return fkey(k) === fkey(name); });
+    if (!dupe) selected.set(name, pts);
     render();
   }
 
@@ -526,6 +558,7 @@
     var none = q && matches === 0;
     $("noMatch").hidden = !none;
     $("noMatchQ").textContent = this.value.trim();
+    if (none && prosState === "") { var self = this; loadPros(function () { self.dispatchEvent(new Event("input")); }); }
     var dym = $("noMatchDym"), sug = none ? closeGolfers(this.value) : [];
     while (dym.children.length > 1) dym.removeChild(dym.lastChild);
     sug.forEach(function (n) {
@@ -536,6 +569,8 @@
     });
     dym.hidden = !sug.length;
   });
+  $("search").addEventListener("focus", function () { loadPros(); });
+  $("writeIn").addEventListener("focus", function () { loadPros(); });
   $("noMatchAdd").addEventListener("click", function () {
     $("writeIn").value = $("search").value.trim();
     $("search").value = "";
@@ -554,14 +589,18 @@
     if (force !== true && !pointsByName.get(v.toLowerCase())) {
       var exactFold = Array.from(chipEls.keys()).find(function (k) { return fkey(k) === fkey(v); });
       if (exactFold) { inp.value = ""; addListed(exactFold, pointsByName.get(exactFold.toLowerCase())); return; }
+      if (prosState !== "ok" && prosState !== "failed") { loadPros(function () { addWriteIn(force); }); return; }
+      var pro = proExact(v);   // a real golfer, spelled right: add him with DataGolf's spelling
+      if (pro) { inp.value = ""; addListed(pro, 1); return; }
       var sug = closeGolfers(v);
-      if (sug.length) {
+      if (sug.length || prosState === "ok") {
         var box = $("wiSug"), p = document.createElement("p");
-        p.textContent = "\u201c" + v + "\u201d isn't on the list. Did you mean:";
+        p.textContent = sug.length ? "\u201c" + v + "\u201d isn't on the list. Did you mean:"
+          : "We can't find a golfer named \u201c" + v + "\u201d. Check the spelling: a misspelled name never earns any money.";
         box.append(p);
-        sug.forEach(function (n) { box.append(pickBtn(n, function (name, pts) { inp.value = ""; hideWiSug(); addListed(name, pts); })); });
+        sug.forEach(function (g) { box.append(pickBtn(g, function (name, pts) { inp.value = ""; hideWiSug(); addListed(name, pts); })); });
         var no = document.createElement("button"); no.type = "button"; no.className = "btn ghost sm";
-        no.textContent = "No, add \u201c" + v + "\u201d as a 1-pointer";
+        no.textContent = (sug.length ? "No, add \u201c" : "Add \u201c") + v + "\u201d as a 1-pointer anyway";
         no.addEventListener("click", function () { addWriteIn(true); });
         box.append(no); box.hidden = false;
         return;

@@ -14,6 +14,7 @@ Keep this file under ~15 KB. Dated entries, review results and feature write-ups
 ## Map
 
 - `site/team-picker.html`: the whole entry page (HTML, CSS, JS, no build step). The "More 1-pointers" list is open by default, alphabetical by last name, in 4 columns (3 on tablets, 2 on phones). `site/index.html` is the landing page (`logo-480.jpg` is a 480px copy of the original logo; title and deadline come from `config.js`).
+- `site/data/golfer-names.json`: every DataGolf golfer (~3,600, from `node tools/golfer-names.js`, unsandboxed; weekly job refreshes it). The picker fetches it only when the search/write-in box is used, for "Did you mean" on misspelled names.
 - `site/players.js`: golfer point tiers and page layout (`window.FGT_DATA`). The file you edit most.
 - `site/config.js`: `SCRIPT_URL`, `VENMO_HANDLE`, `ENTRY_FEE`, `DEADLINE_TEXT`.
 - `apps-script/Code.gs`: server side. Validates, recomputes points, rejects duplicate lineups, appends to the "Entries" tab.
