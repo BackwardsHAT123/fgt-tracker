@@ -115,6 +115,10 @@
   .nomatch { margin-top: var(--space-2); padding: 10px var(--space-3); background: var(--amber); color: var(--on-accent);
     border-radius: var(--radius-md); display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; }
   .nomatch .btn { color: var(--on-accent); border-color: var(--on-accent); }
+  .nomatch .dym { flex-basis: 100%; display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
+  .wisug { margin-top: var(--space-2); padding: 10px var(--space-3); border: 1px solid var(--amber); border-radius: var(--radius-md);
+    display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
+  .wisug p { margin: 0; flex-basis: 100%; font-weight: 600; }
   .cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-5); align-items: start; }
   @media (max-width: 900px) { .cols { grid-template-columns: 1fr; gap: 0; } }
   .sect { margin-top: 32px; }
@@ -266,6 +270,7 @@
             <div class="nomatch" id="noMatch" hidden>
               No golfer matches "<span id="noMatchQ"></span>".
               <button type="button" class="btn secondary sm" id="noMatchAdd">Add as 1-pointer</button>
+              <div class="dym" id="noMatchDym" hidden><span>Did you mean</span></div>
             </div>
           </div>
         </div>
@@ -279,6 +284,7 @@
           <input id="writeIn" type="text" placeholder="Golfer not listed? Type the name (1 point)" aria-label="Write-in golfer name">
           <button type="button" class="btn secondary sm" id="writeInBtn">Add 1-pointer</button>
         </div>
+        <div class="wisug" id="wiSug" hidden role="alert"></div>
       </section>
 
       <section class="card" aria-labelledby="teamH">
@@ -454,6 +460,55 @@
   function fold(t) {
     return t.toLowerCase().replace(/ø/g, "o").replace(/æ/g, "ae").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   }
+  // ---- fuzzy matching ("Shane Lawry" -> Shane Lowry) ----
+  // Compares names with case, accents, dots and spaces ignored, as a whole and by last name.
+  function fkey(t) { return fold(String(t)).replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim(); }
+  function lev(a, b) { // edit distance, counting a swap of two neighbouring letters as one edit
+    var m = a.length, n = b.length, d = [], i, j;
+    if (Math.abs(m - n) > 3) return 99;
+    for (i = 0; i <= m; i++) { d[i] = [i]; }
+    for (j = 0; j <= n; j++) d[0][j] = j;
+    for (i = 1; i <= m; i++) for (j = 1; j <= n; j++) {
+      var c = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + c);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+    return d[m][n];
+  }
+  function lastOf(k) { return k.replace(/ (jr|sr|ii|iii|iv)$/, "").split(" ").pop(); }
+  // Up to 3 listed golfers close to what was typed (full name, or last name alone), best first.
+  function closeGolfers(typed) {
+    var q = fkey(typed); if (q.length < 3) return [];
+    var qs = q.replace(/ /g, ""), qLast = lastOf(q), qHasFirst = q.indexOf(" ") > 0;
+    var out = [];
+    chipEls.forEach(function (el, name) {
+      var k = fkey(name), ks = k.replace(/ /g, ""), last = lastOf(k);
+      var full = Math.min(lev(q, k), lev(qs, ks));
+      var allow = qs.length <= 5 ? 1 : qs.length <= 10 ? 2 : 3;
+      var score = full <= allow ? full : 99;
+      if (score === 99 && qLast.length >= 4) {
+        var dl = lev(qLast, last), lAllow = qLast.length <= 5 ? 1 : 2;
+        // Last name close, and the first name (if typed) starts the same.
+        if (dl <= lAllow && (!qHasFirst || q[0] === k[0])) score = dl + 0.5;
+      }
+      if (score < 99) out.push({ name: name, score: score });
+    });
+    out.sort(function (a, b) { return a.score - b.score || a.name.localeCompare(b.name); });
+    return out.slice(0, 3).map(function (o) { return o.name; });
+  }
+  function pickBtn(name, onPick) {
+    var b = document.createElement("button"); b.type = "button"; b.className = "btn secondary sm";
+    var pts = pointsByName.get(name.toLowerCase());
+    b.textContent = name + " (" + pts + " pt" + (pts > 1 ? "s" : "") + ")";
+    b.addEventListener("click", function () { onPick(name, pts); });
+    return b;
+  }
+  function addListed(name, pts) {
+    if (isBlocked(name)) { setStatus(name + " already played, so a late team can't pick him.", "bad"); return; }
+    if (!selected.has(name)) selected.set(name, pts);
+    render();
+  }
+
   $("search").addEventListener("input", function () {
     var q = fold(this.value.trim());
     var matches = 0;
@@ -471,6 +526,15 @@
     var none = q && matches === 0;
     $("noMatch").hidden = !none;
     $("noMatchQ").textContent = this.value.trim();
+    var dym = $("noMatchDym"), sug = none ? closeGolfers(this.value) : [];
+    while (dym.children.length > 1) dym.removeChild(dym.lastChild);
+    sug.forEach(function (n) {
+      dym.append(pickBtn(n, function (name, pts) {
+        addListed(name, pts);
+        $("search").value = ""; $("search").dispatchEvent(new Event("input"));
+      }));
+    });
+    dym.hidden = !sug.length;
   });
   $("noMatchAdd").addEventListener("click", function () {
     $("writeIn").value = $("search").value.trim();
@@ -480,9 +544,29 @@
   });
 
   // ---- write-in ----
-  function addWriteIn() {
+  function hideWiSug() { $("wiSug").hidden = true; $("wiSug").textContent = ""; }
+  function addWriteIn(force) {
     var inp = $("writeIn"), v = inp.value.trim().replace(/\s+/g, " ");
+    hideWiSug();
     if (!v) return;
+    // Not on the list by that spelling, but close to a listed golfer: ask before adding a 1-pointer that would
+    // never match any results (a misspelled write-in earns $0 all season).
+    if (force !== true && !pointsByName.get(v.toLowerCase())) {
+      var exactFold = Array.from(chipEls.keys()).find(function (k) { return fkey(k) === fkey(v); });
+      if (exactFold) { inp.value = ""; addListed(exactFold, pointsByName.get(exactFold.toLowerCase())); return; }
+      var sug = closeGolfers(v);
+      if (sug.length) {
+        var box = $("wiSug"), p = document.createElement("p");
+        p.textContent = "\u201c" + v + "\u201d isn't on the list. Did you mean:";
+        box.append(p);
+        sug.forEach(function (n) { box.append(pickBtn(n, function (name, pts) { inp.value = ""; hideWiSug(); addListed(name, pts); })); });
+        var no = document.createElement("button"); no.type = "button"; no.className = "btn ghost sm";
+        no.textContent = "No, add \u201c" + v + "\u201d as a 1-pointer";
+        no.addEventListener("click", function () { addWriteIn(true); });
+        box.append(no); box.hidden = false;
+        return;
+      }
+    }
     if (isBlocked(v)) { setStatus(v + " already played, so a late team can't pick him.", "bad"); return; }
     var known = pointsByName.get(v.toLowerCase());
     if (known) {
@@ -494,7 +578,7 @@
     }
     inp.value = ""; render();
   }
-  $("writeInBtn").addEventListener("click", addWriteIn);
+  $("writeInBtn").addEventListener("click", function () { addWriteIn(); });
   $("writeIn").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); addWriteIn(); } });
 
   $("clearBtn").addEventListener("click", function () { selected.clear(); render(); });

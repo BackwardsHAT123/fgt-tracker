@@ -429,3 +429,8 @@ Dated history for FGT Tracker. Split off from the working notes on 2026-11-18. A
 ## 2026-11-29: Deadline moved
 
 - Tom moved the entry deadline to noon Friday Jan 22, 2027 (taken as Mountain time), during Round 2 of the Amex. Code.gs `DEADLINE`, config.js `CLOSES_AT` + `DEADLINE_TEXT`, rules doc and PDF updated.
+
+## 2026-11-29: "Did you mean" for misspelled golfers
+
+- Entry page: a write-in or a search with no match that is close to a listed golfer shows "Did you mean: Shane Lowry (2 pts)" buttons; the write-in also offers "No, add ... as a 1-pointer". Matching ignores case, accents, dots and spaces; edit distance on the full name (1-3 edits by length, a swapped letter pair = 1) or on the last name alone (first initial must match if a first name was typed). Up to 3 suggestions. A write-in that matches a listed golfer apart from spacing/punctuation is added as that golfer.
+- jsdom check on 20 names: Shane Lawry, Lowrey, Scotty Scheffler, Xander Schauffle, Colin Morikowa, Hideki Matsuyma, Tommy Fleetwod, Siwoo Kim, Ludvig Aaberg, Rasmus Hojgard, Jordan Speith (also offers Jordan Smith), Justin Tomas, Sam Burnes all suggested correctly; Joe Bloggs / Tiger Woods (not listed) added straight as 1-pointers. Only listed golfers are known, so a misspelled unlisted golfer is still not caught.
