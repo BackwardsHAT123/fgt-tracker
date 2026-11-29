@@ -414,3 +414,8 @@ Dated history for FGT Tracker. Split off from the working notes on 2026-11-18. A
 
 - Tom set the entry deadline (placeholder) to the start of Round 3 at The American Express: Sat Jan 23, 2027, 9:00 a.m. MT (8:00 a.m. PT guessed as first tee). `DEADLINE` in Code.gs, `CLOSES_AT` + `DEADLINE_TEXT` in config.js. The picker hides the form and shows "Entries are closed" past `CLOSES_AT`, or when the server answers `closed` (e.g. Settings B5 = Yes). Tested with jsdom (past, future, server-closed reply).
 - Players' rules and how-to-enter guide made as a Claude Doc ("FGT 2027: Rules and How to Enter", https://claude.ai/artifact/JJ6UPQj7ip5p4pGbY3MH9w), PDF exported to the project folder (not committed). Tom: no check payments, cash is fine; deadline as above.
+
+## 2026-11-29: Scale check for 200+ teams
+
+- Found: EventScores Rank and Pot Share were COUNTIFS formulas over rows 2-5000. 220 teams x 34 events = 7,480 rows, so ranks and weekly wins would have broken around event 22. `refreshEventScores` now writes rank and share as numbers (same rules: rank = 1 + teams with more money; share = 1 / teams tied for 1st, 0 if no money). Tested on a fake 220-team, 34-event season: 7,480 rows, 0 rank mismatches, shares sum to 1 per event, 45 ms. Tom must paste Code.gs + New version; the next results post (or FGT > refresh) rewrites the tab.
+- Other limits reviewed: Gmail send quota (about 100/day on a personal account, 1,500 on Workspace; confirmation emails fail silently, entry still saved); 20 s script lock (a rush returns "Server error, try again", picks kept); live dashboard feed reads whole tabs with no cache but the page falls back to the static snapshot; Standings RANK range $G$2:$G$1000 is fine to ~1,000 teams; write-in name typos earn $0.

@@ -1119,25 +1119,27 @@ function refreshEventScores() {
     if (r[0]) types[String(r[0]).trim().toLowerCase()] = PRIZES[r[6]] ? r[6] : 'regular';
   });
 
-  var vals = [], f = [], prizeCol = [], row = 2;
+  // Rank and Pot Share are worked out here too and written as numbers. (They used to be COUNTIFS formulas over
+  // rows 2-5000, which 200+ teams x 34 events outgrow mid-season, and thousands of them slow the Sheet down.)
+  // Rank = 1 + teams with more money that week; Pot Share = 1 / number of teams tied for 1st (0 if no money).
+  var vals = [], f = [], prizeCol = [];
   events.forEach(function (ev) {
     var earnedBy = teams.map(function (tm) {
       return (lineup[tm[0]] || []).reduce(function (sum, g) { return sum + (money[ev][g] || 0); }, 0);
     });
     var prize = prizesFor_(earnedBy, PRIZES[types[ev.toLowerCase()] || 'regular']);
+    var top = Math.max.apply(null, earnedBy.concat([0]));
+    var nTop = earnedBy.filter(function (x) { return x === top; }).length;
     teams.forEach(function (tm, k) {
-      var r = String(row++);
       var earned = earnedBy[k];
+      var rank = 1 + earnedBy.filter(function (x) { return x > earned; }).length;
       vals.push([ev, tm[0], tm[1], earned]);
+      f.push([rank, rank === 1 && earned > 0 ? 1 / nTop : 0]);
       prizeCol.push([prize[k]]);
-      f.push([
-        '=1+COUNTIFS($A$2:$A$5000,A' + r + ',$D$2:$D$5000,">"&D' + r + ')',
-        '=IF(AND(E' + r + '=1,D' + r + '>0),1/COUNTIFS($A$2:$A$5000,A' + r + ',$E$2:$E$5000,1),0)'
-      ]);
     });
   });
   es.getRange(2, 1, vals.length, 4).setValues(vals);
-  es.getRange(2, 5, f.length, 2).setFormulas(f);
+  es.getRange(2, 5, f.length, 2).setValues(f);
   es.getRange(2, 4, vals.length, 1).setNumberFormat('$#,##0');
   es.getRange(2, 7, prizeCol.length, 1).setValues(prizeCol).setNumberFormat('$#,##0');
 }
