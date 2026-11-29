@@ -425,3 +425,7 @@ Dated history for FGT Tracker. Split off from the working notes on 2026-11-18. A
 - Tom's rule (his words, summarized): before the Amex = normal; during the Amex = frowned on but OK, full credit; after the Amex finishes = allowed, but no golfer who was in the Amex field. Built generally: once any counting event has finished (finish date before today MT, or results posted), golfers in its Tournaments rows are blocked. Note: the Tournaments tab keeps only golfers on the Golfers tab, in a lineup, or with money, so an unlisted $0 write-in from that field isn't blocked (harmless: he earned nothing there).
 - FGT > "Make a late-entry link": prompt for a private note, code in Script Property `LATE:<code>` {made, note, used}; one team, 14 days. Action `late` (read only, note removed) gives {blocked, after, during} or badLate/wait. Submits with `late` only bypass the close for new teams (not edits or links requests). Entries column "Late Entry" (optional column: Setup adds it, Rebuild doesn't require it). Late confirmation has no edit link; Tom gets a "FGT late entry" email.
 - Tests (scratchpad, vm + jsdom): 18 server cases (during/after/wait/reuse/expiry/blocked incl. accent folding/before deadline) and 11 page cases, all pass.
+
+## 2026-11-29: Deadline moved
+
+- Tom moved the entry deadline to noon Friday Jan 22, 2027 (taken as Mountain time), during Round 2 of the Amex. Code.gs `DEADLINE`, config.js `CLOSES_AT` + `DEADLINE_TEXT`, rules doc and PDF updated.
