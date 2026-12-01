@@ -149,6 +149,7 @@ function doPost(e) {
 
     if (d.action === 'results') return saveResults_(d); // weekly prize money from the PGA Tour page
     if (d.action === 'schedule') return saveSchedule_(d); // season schedule from the PGA Tour page
+    if (d.action === 'commishPaidOut') return commishPaidOut_(d); // phone page: tick a weekly prize as paid out
     if (d.action === 'commishPaid') return commishPaid_(d); // commissioner phone page: tick/untick Paid
 
     if (d.website) return json_({ ok: true }); // honeypot tripped: pretend success, store nothing
@@ -530,6 +531,7 @@ function onOpen() {
     .addItem('Test the GitHub timer token', 'testGithubTimer')
     .addItem('Turn on the live and results timer', 'turnOnTimer')
     .addSeparator()
+    .addItem('Email me the latest weekly winners (private)', 'emailLatestWinners')
     .addItem('Email me the latest weekly recap (beehiiv)', 'emailLatestRecap')
     .addItem('Email me new entrants for beehiiv (CSV)', 'emailNewEntrantsCsv')
     .addToUi();
@@ -832,6 +834,7 @@ function refreshCommish_() {
     sh.getRange(3, 10, n, 1).setNumberFormat('mmm d, h:mm am/pm');
     sh.getRange(3, 7, n, 1).setFontColors(oRows.map(function (r) { return [r[6] > 0 ? '#c0392b' : null]; }));
   });
+  try { refreshWinnersTab_(E); } catch (x) {}
 }
 
 function refreshCommish() {
@@ -862,6 +865,14 @@ function onEdit(e) {
         if (hitMeth) E.sh.getRange(row, E.c.method).setDataValidation(payMethodRule_()).setValue(clean_(m));
       });
       refreshCommish_();
+    } else if (name === COMMISH_WINNERS) {
+      var poCol = WIN_HEAD.indexOf('Paid Out') + 1;
+      if (r0 < 3 || e.range.getColumn() > poCol || e.range.getLastColumn() < poCol) return;
+      var w = sh.getRange(r0, 1, n, WIN_HEAD.length).getValues(), evC = WIN_HEAD.indexOf('Event'), idC = WIN_HEAD.indexOf('Entry ID');
+      var m = paidOut_();
+      w.forEach(function (r) { if (r[evC] && r[idC]) { var k = winKey_(r[evC], r[idC]); if (r[poCol - 1] === true) m[k] = m[k] || today_(); else delete m[k]; } });
+      savePaidOut_(m);
+      refreshWinnersTab_();
     } else if (name === SHEET_NAME && r0 + n - 1 >= 2) {
       refreshCommish_();
     }
@@ -944,6 +955,138 @@ function turnOnTeamAlerts() {
     'Off = none. Teams already entered are not emailed: see the Commish Teams tab.');
 }
 
+// ---- Commish weekly winners (Tom, Dec 1 2026) ------------------------------------------------------
+// Private: every team that won weekly prize money, with the owner's phone, email and the way they paid the entry fee,
+// so the commissioners can pay the prize back the same way. Three places: the "Commish Winners" tab (rebuilt with the
+// other Commish tabs; its Paid Out boxes are the only thing typed there), an email to the owner when an event's
+// results first arrive (again only if a later delivery changes the winners), and the Winners view on commish.html.
+// Paid Out ticks live in Script Property PAID_OUT ({"event|entry id": "yyyy-mm-dd"}), so rebuilding never loses them.
+
+var COMMISH_WINNERS = 'Commish Winners';
+var WIN_HEAD = ['Finished', 'Event', 'Place', 'Team Name', 'Owner', 'Phone', 'Email', 'Payment Method', 'Prize',
+                'Team Money', 'Paid Out', 'Paid Out On', 'Entry ID'];
+
+function today_() { return Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd'); }
+function winKey_(event, id) { return String(event).trim().toLowerCase() + '|' + String(id).trim(); }
+function paidOut_() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('PAID_OUT') || '{}') || {}; } catch (x) { return {}; }
+}
+function savePaidOut_(m) { PropertiesService.getScriptProperties().setProperty('PAID_OUT', JSON.stringify(m)); }
+function cash_(n) { n = Number(n) || 0; return '$' + n.toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 }); }
+function ordinal_(n) { var s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
+
+// Winners (prize > 0 on EventScores), newest event first, then by place. E: entries_() if the caller has it.
+function weeklyWinners_(E) {
+  E = E || entries_();
+  var es = tab_('EventScores'), last = es.getLastRow();
+  if (last < 2) return [];
+  var byId = {};
+  E.rows().map(E.obj).forEach(function (o) { if (o.id) byId[String(o.id)] = o; });
+  var sched = {}, sch = tab_('Schedule'), tz = Session.getScriptTimeZone();
+  if (sch.getLastRow() > 1) sch.getRange(2, 1, sch.getLastRow() - 1, 7).getValues().forEach(function (r) {
+    if (r[0]) sched[String(r[0]).trim().toLowerCase()] = {
+      finish: r[1] instanceof Date ? Utilities.formatDate(r[1], tz, 'yyyy-MM-dd') : String(r[1] || ''), type: String(r[6] || 'regular') };
+  });
+  var done = paidOut_(), order = [];
+  var list = es.getRange(2, 1, last - 1, 7).getValues().filter(function (r) { return r[0] && Number(r[6]) > 0; }).map(function (r) {
+    var ev = String(r[0]).trim(), o = byId[String(r[1])] || {}, s = sched[ev.toLowerCase()] || {}, k = winKey_(ev, r[1]);
+    if (order.indexOf(ev) < 0) order.push(ev);
+    return { event: ev, finish: s.finish || '', type: s.type || 'regular', rank: Number(r[4]) || 0, id: String(r[1]),
+             team: String(r[2]), owner: String(o.name || ''), phone: String(o.phone || ''), email: String(o.email || ''),
+             method: String(o.method || ''), prize: Number(r[6]) || 0, money: Number(r[3]) || 0, paidOut: done[k] || '' };
+  });
+  list.forEach(function (w) {
+    var tied = list.filter(function (x) { return x.event === w.event && x.rank === w.rank; }).length > 1;
+    w.place = tied ? 'T' + w.rank : ordinal_(w.rank);
+  });
+  return list.sort(function (a, b) {
+    return (b.finish > a.finish ? 1 : b.finish < a.finish ? -1 : order.indexOf(b.event) - order.indexOf(a.event)) || a.rank - b.rank;
+  });
+}
+
+function winnerTotals_(list) {
+  var won = 0, out = 0;
+  list.forEach(function (w) { won += w.prize; if (w.paidOut) out += w.prize; });
+  return { won: won, out: out, left: Math.round((won - out) * 100) / 100 };
+}
+
+function refreshWinnersTab_(E) {
+  var list = weeklyWinners_(E), t = winnerTotals_(list);
+  var rows = list.map(function (w) {
+    return [w.finish, w.event, w.place, w.team, w.owner, w.phone, w.email, w.method, w.prize, w.money, !!w.paidOut, w.paidOut, w.id];
+  });
+  var summary = list.length ? list.length + ' weekly prizes · ' + cash_(t.won) + ' won · ' + cash_(t.out) + ' paid out · ' +
+      cash_(t.left) + ' still to pay   (Tick Paid Out once you have sent a prize. Pay it back the way they paid: Payment Method.)'
+    : 'No weekly winners yet. Winners appear here when an event\'s results come in.';
+  writeCommish_(commishTab_(COMMISH_WINNERS), WIN_HEAD, rows, summary, function (sh, n) {
+    sh.getRange(3, 6, n, 1).setNumberFormat('@');
+    sh.getRange(3, 9, n, 2).setNumberFormat('$#,##0.##');
+    sh.getRange(3, 11, n, 1).insertCheckboxes();
+    sh.getRange(3, 1, n, WIN_HEAD.length).setBackgrounds(rows.map(function (r) {
+      var c = r[10] ? null : '#fdecea'; return WIN_HEAD.map(function () { return c; });
+    }));
+  });
+}
+
+// Email lines for one winner.
+function winnerLines_(w) {
+  var how = !w.method ? 'Payment method not set on the Commish tabs: ask how they want it.'
+    : /^(heldover|commish)$/i.test(w.method) ? 'Entry fee: ' + w.method + ' (no money sent in): ask how they want it.'
+    : 'Paid the entry fee by ' + w.method + ': pay the prize back by ' + w.method + '.';
+  return [w.place + '  ' + w.team + ' - ' + (w.owner || '(owner not found on Entries)'),
+    '   Prize ' + cash_(w.prize) + ' · team money ' + cash_(w.money),
+    '   ' + [w.phone, w.email].filter(String).join(' · '),
+    '   ' + how + (w.paidOut ? ' (Paid out ' + w.paidOut + ')' : '')].join('\n');
+}
+
+function sendWinners_(event, corrected) {
+  var all = weeklyWinners_(), key = String(event).trim().toLowerCase();
+  var mine = all.filter(function (w) { return w.event.toLowerCase() === key; });
+  if (!mine.length) return null;
+  var earlier = all.filter(function (w) { return w.event.toLowerCase() !== key && !w.paidOut; });
+  var me = Session.getEffectiveUser().getEmail(), ss = SpreadsheetApp.getActiveSpreadsheet(), tab = ss.getSheetByName(COMMISH_WINNERS);
+  var parts = [(corrected ? 'CORRECTED: the winners changed after a later results update.\n\n' : '') +
+    mine[0].event + (mine[0].finish ? ' (finished ' + mine[0].finish + ')' : '') + '\n\n' + mine.map(winnerLines_).join('\n\n')];
+  if (earlier.length) parts.push('STILL TO PAY OUT FROM EARLIER WEEKS (' + earlier.length + ', ' + cash_(winnerTotals_(earlier).won) + ')\n\n' +
+    earlier.map(function (w) { return w.event + ': ' + winnerLines_(w); }).join('\n\n'));
+  parts.push('Tick Paid Out once sent: on your phone (' + COMMISH_URL + ', Winners) or the Commish Winners tab: ' + ss.getUrl() +
+    (tab ? '#gid=' + tab.getSheetId() : '') + '\n\nPrivate: contact info. Do not forward to the league.');
+  MailApp.sendEmail({ to: me, name: 'Fantasy Golf Tour', body: parts.join('\n\n'),
+    subject: 'FGT payout' + (corrected ? ' (corrected)' : '') + ': ' + mine[0].event + ' - ' +
+      mine.map(function (w) { return w.team + ' (' + (w.owner || '?') + ') ' + cash_(w.prize); }).join(', ') });
+  return me;
+}
+
+// Once per event, and again only if a later results delivery changes who won or how much.
+function maybeSendWinners_(event) {
+  var props = PropertiesService.getScriptProperties(), k = 'WINNERS_SENT:' + String(event).trim().toLowerCase().slice(0, 200);
+  var sig = weeklyWinners_().filter(function (w) { return w.event.toLowerCase() === String(event).trim().toLowerCase(); })
+    .map(function (w) { return w.id + ':' + w.prize; }).sort().join(',');
+  var before = props.getProperty(k);
+  if (!sig || before === sig) return;
+  if (sendWinners_(event, !!before)) props.setProperty(k, sig);
+}
+
+// Menu: the private winner email for the latest event with winners.
+function emailLatestWinners() {
+  var list = weeklyWinners_(), ui = SpreadsheetApp.getUi();
+  if (!list.length) { ui.alert('No weekly winners yet (no event has prize money on EventScores).'); return; }
+  var me = sendWinners_(list[0].event, false);
+  ui.alert('Winners for ' + list[0].event + ' sent to ' + me + '.');
+}
+
+// Phone page: tick or untick one prize as paid out.
+function commishPaidOut_(d) {
+  var bad = commishAuth_(d.code);
+  if (bad) return json_(bad);
+  if (!d.event || !d.id) return json_({ ok: false, error: 'Missing event or team.' });
+  var m = paidOut_(), k = winKey_(d.event, d.id);
+  if (d.on === true) m[k] = m[k] || today_(); else delete m[k];
+  savePaidOut_(m);
+  try { refreshWinnersTab_(); } catch (x) {}
+  return json_({ ok: true, event: String(d.event), id: String(d.id), paidOut: m[k] || '' });
+}
+
 // ---- Commissioner phone page (site/commish.html) -------------------------------------------------
 // The page is public but holds no data: it sends Tom's commissioner code (in the request body, never the URL) and
 // gets the teams back only if the code matches Script Property COMMISH_CODE (set from the FGT menu). After
@@ -980,7 +1123,9 @@ function commishData_(d) {
              edited: o.edited instanceof Date ? o.edited.toISOString() : '', check: String(o.check || ''), late: String(o.late || ''),
              credit: String(o.credit || ''), owe: oweFor_(o), method: String(o.method || '') };
   });
-  return json_({ ok: true, fee: ENTRY_FEE, closed: entriesClosed_(), teams: teams, methods: PAY_METHODS });
+  var winners = [];
+  try { winners = weeklyWinners_(E); } catch (x) {}
+  return json_({ ok: true, fee: ENTRY_FEE, closed: entriesClosed_(), teams: teams, methods: PAY_METHODS, winners: winners });
 }
 
 // Sets a team's Paid box and, when the page sends one, its Payment Method ('' clears it).
@@ -1617,6 +1762,9 @@ function saveResults_(d) {
   refreshEventScores();
   // Weekly recap for beehiiv: emailed to the owner the first time an event's results arrive (repeat runs don't resend).
   try { maybeSendRecap_(name); } catch (x) {}
+  // Private winner email for the commissioner (owner, contact info, payment method), and the Commish Winners tab.
+  try { refreshCommish_(); } catch (x) {}
+  try { maybeSendWinners_(name); } catch (x) {}
   return json_({ ok: true, stored: fresh.length, notOnGolfersTabWithMoney: unmatched });
 }
 

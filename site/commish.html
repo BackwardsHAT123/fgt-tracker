@@ -100,6 +100,17 @@
   .meta a { font-weight: 600; }
   .warn { color: var(--danger); }
   @media (max-width: 420px) { .roster ol { columns: 1; } }
+  .views { display: flex; gap: 6px; margin: 0 0 12px; }
+  .views .chip { flex: 1; font-weight: 600; }
+  .evhead { font-family: var(--head); font-size: 22px; line-height: 26px; font-weight: 600; margin: 16px 0 6px; }
+  .evhead span { font-family: var(--sans); font-size: 13px; color: var(--muted); font-weight: 400; margin-left: 6px; }
+  .win { display: grid; grid-template-columns: auto 1fr; background: var(--raised); border: 1px solid var(--hair);
+    border-radius: var(--radius-md); margin: 0 0 8px; }
+  .win.due { border-left: 4px solid var(--danger); }
+  .win .body { padding: 10px 14px 10px 6px; display: grid; gap: 2px; }
+  .win .prize { font-family: var(--head); font-size: 22px; font-weight: 700; float: right; }
+  .win .pay { font-size: 14px; }
+  .win .pay b { color: var(--success); }
   .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--ink); color: var(--surface);
     padding: 10px 16px; border-radius: var(--radius-pill); font-size: 14px; max-width: 90vw; }
 </style>
@@ -122,6 +133,19 @@
   </section>
 
   <section id="main" hidden>
+    <div class="views">
+      <button class="chip" type="button" data-v="teams" aria-pressed="true">Teams</button>
+      <button class="chip" type="button" data-v="winners" aria-pressed="false">Weekly winners</button>
+    </div>
+    <div id="winView" hidden>
+      <div class="stats" id="wstats"></div>
+      <div class="seg">
+        <button class="chip" type="button" data-w="due" aria-pressed="true">To pay out</button>
+        <button class="chip" type="button" data-w="all" aria-pressed="false">All</button>
+      </div>
+      <div id="wlist"></div>
+    </div>
+    <div id="teamView">
     <div class="stats" id="stats"></div>
     <p class="bymethod" id="bymethod" hidden></p>
     <div class="tools">
@@ -142,6 +166,7 @@
     </div>
     <p class="count" id="count"></p>
     <div id="list"></div>
+    </div>
     <p class="sub" style="margin-top:20px"><button class="btn" type="button" id="signout">Sign out on this phone</button></p>
   </section>
   <p class="sub" id="loading">Loading…</p>
@@ -155,6 +180,8 @@
   var KEY = "fgt-commish-code";
   var PT = { 1: "#adbcb6", 2: "#96d0ff", 3: "#57c8c6", 4: "#ff57ff", 5: "#fbb457", 6: "#c55657" };
   var code = "", teams = [], fee = C.ENTRY_FEE || 100, filter = "all", open = {};
+  var winners = [], view = "teams", wfilter = "due";
+  try { if (localStorage.getItem("fgt-commish-view") === "winners") view = "winners"; } catch (e) {}
   var methods = ["Venmo", "Cash", "Check", "PayPal", "Heldover", "Commish", "Other"];
   function $(id) { return document.getElementById(id); }
   function esc(t) { var d = document.createElement("div"); d.textContent = t == null ? "" : String(t); return d.innerHTML; }
@@ -189,7 +216,7 @@
         if (r.badCode || r.locked || r.notSetUp) { try { localStorage.removeItem(KEY); } catch (e) {} showLock(fromForm || r.locked || r.notSetUp ? r.error : ""); return; }
         throw new Error(r.error || "Could not load");
       }
-      code = c; teams = r.teams || []; fee = r.fee || fee; if (r.methods && r.methods.length) methods = r.methods;
+      code = c; teams = r.teams || []; fee = r.fee || fee; if (r.methods && r.methods.length) methods = r.methods; winners = r.winners || [];
       if (fromForm) { try { if ($("remember").checked) localStorage.setItem(KEY, c); else localStorage.removeItem(KEY); } catch (e) {} }
       $("lock").hidden = true; $("loading").hidden = true; $("main").hidden = false;
       render();
@@ -232,7 +259,48 @@
     return list.sort(by[s]);
   }
 
+  function cash(n) { n = Number(n) || 0; return "$" + n.toLocaleString("en-US", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 }); }
+  function telLink(p) { return '<a href="tel:' + esc(String(p).replace(/[^\d+]/g, '')) + '">' + esc(p) + '</a>'; }
+  function day(s) { var d = new Date(s + "T12:00:00"); return isNaN(d) ? "" : d.toLocaleDateString("en-US", { month: "short", day: "numeric" }); }
+
+  // Weekly winners: owner, contact info and how they paid, so the prize goes back the same way.
+  function renderWinners() {
+    var won = 0, out = 0, due = 0;
+    winners.forEach(function (w) { won += w.prize; if (w.paidOut) out += w.prize; else due++; });
+    $("wstats").innerHTML =
+      '<div class="stat"><b>' + winners.length + '</b><span>weekly prizes</span></div>' +
+      '<div class="stat"><b>' + cash(won) + '</b><span>won</span></div>' +
+      '<div class="stat"><b>' + cash(out) + '</b><span>paid out</span></div>' +
+      '<div class="stat owed"><b>' + cash(won - out) + '</b><span>' + due + ' still to pay</span></div>';
+    var list = winners.filter(function (w) { return wfilter === "all" || !w.paidOut; });
+    if (!list.length) {
+      $("wlist").innerHTML = '<p class="sub">' + (winners.length ? "All weekly prizes are paid out." : "No weekly winners yet. They show up here when an event's results come in.") + '</p>';
+      return;
+    }
+    var html = "", last = null;
+    list.forEach(function (w) {
+      if (w.event !== last) { last = w.event; html += '<h2 class="evhead">' + esc(w.event) + (w.finish ? '<span>' + esc(day(w.finish)) + '</span>' : '') + '</h2>'; }
+      var m = w.method, how = !m ? '<span class="warn">No payment method set: ask how they want it</span>'
+        : /^(heldover|commish)$/i.test(m) ? 'Entry fee: <b>' + esc(m) + '</b> · ask how they want it'
+        : 'Paid by <b>' + esc(m) + '</b> · pay back by ' + esc(m);
+      html += '<div class="win' + (w.paidOut ? '' : ' due') + '"><label class="paid"><input type="checkbox" data-po="' + winners.indexOf(w) + '"' +
+        (w.paidOut ? ' checked' : '') + ' aria-label="Paid out: ' + esc(w.team) + '">Paid out' + (w.paidOut ? '<span class="how">' + esc(day(w.paidOut)) + '</span>' : '') + '</label>' +
+        '<div class="body"><span class="owner">' + esc(w.owner || "(owner not found)") + '<span class="prize">' + cash(w.prize) + '</span></span>' +
+        '<span class="tname">' + esc(w.place) + ' · ' + esc(w.team) + '</span>' +
+        '<span class="pay">' + how + '</span>' +
+        '<span class="meta"><span>' + (w.phone ? telLink(w.phone) + ' · ' : '') + (w.email ? '<a href="mailto:' + esc(w.email) + '">' + esc(w.email) + '</a>' : '') + '</span>' +
+        '<span>Team money ' + cash(w.money) + '</span></span></div></div>';
+    });
+    $("wlist").innerHTML = html;
+  }
+
+  function showView() {
+    $("teamView").hidden = view !== "teams"; $("winView").hidden = view !== "winners";
+    document.querySelectorAll(".chip[data-v]").forEach(function (x) { x.setAttribute("aria-pressed", x.getAttribute("data-v") === view); });
+  }
+
   function render() {
+    showView(); renderWinners();
     stats();
     var q = fold($("q").value.trim());
     var list = teams.filter(function (t) {
@@ -312,6 +380,33 @@
       render();
     }).catch(function (err) {
       box.checked = !want; box.disabled = false; label.classList.remove("saving");
+      toast((err && err.message) || "Couldn't save. Try again.");
+    });
+  });
+  document.querySelectorAll(".chip[data-v]").forEach(function (c) {
+    c.onclick = function () { view = c.getAttribute("data-v"); try { localStorage.setItem("fgt-commish-view", view); } catch (e) {} render(); };
+  });
+  document.querySelectorAll(".chip[data-w]").forEach(function (c) {
+    c.onclick = function () {
+      wfilter = c.getAttribute("data-w");
+      document.querySelectorAll(".chip[data-w]").forEach(function (x) { x.setAttribute("aria-pressed", x === c); });
+      renderWinners();
+    };
+  });
+  $("wlist").addEventListener("change", function (e) {
+    var box = e.target.closest("[data-po]");
+    if (!box) return;
+    var w = winners[Number(box.getAttribute("data-po"))], want = box.checked;
+    if (!w) return;
+    var ev = w.event, id = w.id;
+    box.disabled = true; box.parentNode.classList.add("saving");
+    post({ action: "commishPaidOut", code: code, event: ev, id: id, on: want }).then(function (r) {
+      if (r.badCode || r.locked) { try { localStorage.removeItem(KEY); } catch (x) {} code = ""; showLock(r.error); return; }
+      if (!r.ok) throw new Error(r.error);
+      w.paidOut = r.paidOut || ""; toast((w.paidOut ? "Paid out: " : "Not paid out: ") + w.team + " " + cash(w.prize));
+      renderWinners();
+    }).catch(function (err) {
+      box.checked = !want; box.disabled = false; box.parentNode.classList.remove("saving");
       toast((err && err.message) || "Couldn't save. Try again.");
     });
   });
