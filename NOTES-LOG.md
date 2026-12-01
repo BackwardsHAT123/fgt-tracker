@@ -469,3 +469,4 @@ Dated history for FGT Tracker. Split off from the working notes on 2026-11-18. A
 - Tom must paste Code.gs, redeploy (Manage deployments > edit > New version), then run FGT > Set up tabs once to add the column.
 - Test: scratchpad jsdom check of commish.html (pick method -> request has paid:true + method, card/toast/count/search update).
 - Dec 1: "Commish" payment method added: Tom and Tom O'Toole (co-commissioners) get 2 free teams each. Picking it ticks Paid (owes $0); money-collected totals on the Commish tabs and phone page leave those teams out and show "N free".
+- Dec 1: Tom confirmed Payment Method (incl. Commish) works on his phone after pasting Code.gs, redeploying and running Set up tabs.
