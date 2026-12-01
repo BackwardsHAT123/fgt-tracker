@@ -444,3 +444,10 @@ Dated history for FGT Tracker. Split off from the working notes on 2026-11-18. A
 ## 2026-11-29: Check Names column for "add anyway" write-ins
 
 - Page flags golfers added with "Add ... anyway" (or any unlisted write-in when golfer-names.json failed to load) as `unknown:true`. Server writes them to the optional Entries column "Check Names" and shades it plus the Golfers cell #fff2cc; edits rewrite/clear it; `load` returns `entry.unknown` so an edit keeps the flags. Tests pass (server 5 new cases, page payload check).
+
+## 2026-11-30 Commish tabs and new team alerts
+- Tom (signup email out, teams coming in) asked for a commissioner-only view of owners, contact info, lineups and paid status, plus a notice when teams come in.
+- Code.gs: `refreshCommish_` builds Commish Teams and Commish Owners from Entries (summary line row 1, headers row 2, filter). Called from doPost (new team), `saveEdit_`, `onOpen`, `setupSheets`, `teamAlertTick` and the menu. `onEdit` copies Paid ticks from Commish Teams to Entries by Entry ID; any Entries edit rebuilds.
+- Alerts: `sendTeamAlerts_` emails every team with Timestamp or Last Edited after Script Property `ALERT_MARK`, then moves the mark to the newest time reported (nothing sent twice). Settings B7 Each/Hourly/Off; Each sends from doPost only while MailApp quota >= 25 (two emails per entry with the confirmation). Hourly trigger from FGT > "Turn on new team alerts".
+- Tested with a vm mock of Apps Script (scratchpad `gs/commish.test.js`, not in the repo): 33 checks, incl. grouping by email case-insensitively, Each/Hourly/Off, held-back alert on low quota, Paid write-back, no owner info in the dashboard feed.
+

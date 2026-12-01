@@ -54,3 +54,10 @@ After changing `Code.gs`, redeploy it (Deploy > Manage deployments > edit > New 
 
 - **Weekly recap:** the first time an event's results reach the Sheet, the script emails you a recap draft: a short "how it was won" story (from round scores: wire to wire, comeback from X back, fading 54-hole leader, playoff, margin, low round of the day), the FGT winner and prize, a season-leader line (new leader, or how many weeks the leader has held on), top golfers with how many teams picked each, top 5 teams that week, season top 10 with moves, biggest climber, next event. Team names only. Paste it into a new beehiiv post and check it before sending. **FGT > Email me the latest weekly recap (beehiiv)** sends it again (for example after Monday corrections).
 - **FGT > Email me new entrants for beehiiv (CSV)**: emails you a CSV (email, first_name, last_name, team) of entrants since the last export, or everyone. Import it in beehiiv (Subscribers > Add subscribers > Import CSV), then delete the email. Nothing is sent to beehiiv automatically.
+
+### Commissioner tabs and new team alerts
+
+- **Commish Teams** (one row per team, newest first: entered, team, owner, phone, email, Paid, points, lineup, Check Names, Late Entry, Last Edited) and **Commish Owners** (one row per person, grouped by email: teams, how many paid, amount owed, team names). Private like Entries; the dashboard never reads them.
+- Rebuilt after every new team or edit, when the Sheet opens, hourly, and from FGT > "Refresh the Commish tabs". Typing on them is overwritten, except the **Paid** boxes on Commish Teams, which tick the team's Paid box on Entries. Use the filter arrows in row 2 to sort.
+- **Alerts:** FGT > "Turn on new team alerts" (once). Settings B7: **Hourly** (default: one summary email an hour when anything is new or changed), **Each** (an email per new team; falls back to hourly when fewer than 25 of the day's ~100 Gmail emails are left, since each entry already sends a confirmation), or **Off**. Teams already entered when alerts are turned on are not emailed.
+

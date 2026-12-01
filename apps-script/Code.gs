@@ -54,7 +54,7 @@ var PAYOUTS_2026 = [1500, 1200, 1100, 900, 750, 700, 600, 550, 500, 450, 425, 41
 var VENMO_HANDLE = 'Thomas-E-OToole', ENTRY_FEE = 100, CONTACT = 'FGT_MT@outlook.com',
     TRACKER_URL = 'https://fgt-mt.com/dashboard.html';
 
-// Other tabs. Only "Entries" holds contact info; Standings and Lineups carry team and name only,
+// Other tabs. Only "Entries" (and the Commish Teams / Commish Owners copies made from it) holds contact info; Standings and Lineups carry team and name only,
 // so a dashboard can read them without seeing phones or emails.
 var TABS = {
   Golfers:     ['Golfer', 'Points', 'Group', 'Version'],
@@ -242,6 +242,9 @@ function doPost(e) {
             '(or run FGT > Update event scores).' });
       } catch (x) {}
     }
+    try { refreshCommish_(); } catch (x) {}
+    // Settings B7 = Each: tell Tom right away, while the day's email allowance has room (else the hourly check does).
+    try { if (alertMode_() === 'each' && MailApp.getRemainingDailyQuota() >= 25) sendTeamAlerts_(); } catch (x) {}
     return json_({ ok: true, late: !!late });
   } catch (err) {
     return json_({ ok: false, error: 'Server error. Please try again.' });
@@ -394,6 +397,7 @@ function saveEdit_(E, row, vals, golfers) {
     updateStanding_(entryId, vals.team, vals.name, vals.points, golfers.length);
   } catch (x) {}
   try { sendConfirmation_(vals.email, vals.name, vals.team, vals.golfers, vals.points, code, true); } catch (x) {}
+  try { refreshCommish_(); } catch (x) {}
   // If the email address changed, tell the old address too, so a forwarded link can't quietly take a team.
   var oldEmail = String(old.email).trim();
   if (oldEmail && oldEmail.toLowerCase() !== String(vals.email).toLowerCase()) {
@@ -496,6 +500,9 @@ function onOpen() {
     .addItem('Show the edit link for the selected team', 'showEditLink')
     .addItem('Make a late-entry link (after the deadline)', 'makeLateLink')
     .addSeparator()
+    .addItem('Refresh the Commish tabs', 'refreshCommish')
+    .addItem('Turn on new team alerts', 'turnOnTeamAlerts')
+    .addSeparator()
     .addItem('Email me the unpaid list', 'emailUnpaidList')
     .addItem('Turn on weekly unpaid list (Mondays)', 'turnOnWeeklyUnpaidList')
     .addItem('Back up the Sheet now', 'backupNow')
@@ -507,6 +514,7 @@ function onOpen() {
     .addItem('Email me the latest weekly recap (beehiiv)', 'emailLatestRecap')
     .addItem('Email me new entrants for beehiiv (CSV)', 'emailNewEntrantsCsv')
     .addToUi();
+  try { refreshCommish_(); } catch (x) {} // so the Commish tabs are current whenever the Sheet is opened
 }
 
 function tab_(name) {
@@ -594,6 +602,195 @@ function emailUnpaidList(opts) {
     : 'Everyone has paid: all ' + entered.length + ' entries have the Paid box ticked.';
   MailApp.sendEmail({ to: me, subject: subject, body: body, name: 'Fantasy Golf Tour' });
   try { SpreadsheetApp.getUi().alert('Sent to ' + me + ': ' + unpaid.length + ' unpaid of ' + entered.length + ' entries.'); } catch (x) {}
+}
+
+// ---- Commissioner tabs and new-team alerts (Tom, Nov 30 2026) ----------------------------------
+// Two private tabs rebuilt from Entries: "Commish Teams" (one row per team, newest first) and "Commish Owners"
+// (one row per person, grouped by email). They hold contact info like Entries, so they stay out of the dashboard
+// feed (dashboardData_ never reads them). Rebuilt after every new team or edit, hourly by the alert timer, when the
+// Sheet opens, and from the menu. Everything on them is a copy except the Paid boxes on Commish Teams: ticking one
+// ticks that team's Paid box on Entries (onEdit), so Tom can work from this tab alone.
+
+var COMMISH_TEAMS = 'Commish Teams', COMMISH_OWNERS = 'Commish Owners';
+var TEAM_HEAD = ['Entered', 'Team Name', 'Owner', 'Phone', 'Email', 'Paid', 'Points', '# Golfers', 'Lineup',
+                 'Check Names', 'Late Entry', 'Last Edited', 'Entry ID'];
+var OWNER_HEAD = ['Owner', 'Email', 'Phone', 'Address', 'Teams', 'Paid', 'Owed', 'Team Names', 'First Entered'];
+// Settings B7: New team alerts. "Each" = an email the moment a team comes in (plus the hourly check for changed
+// teams), "Hourly" = one summary email per hour with anything new or changed, "Off" = none. Each uses two emails
+// per entry (the player's confirmation plus Tom's), and Gmail allows about 100 a day, so Each falls back to the
+// hourly summary when fewer than 25 emails are left for the day.
+var ALERT_ROW = 7, ALERT_LABEL = 'New team alerts: Each, Hourly or Off';
+
+function ms_(v) { return v instanceof Date ? v.getTime() : (v ? new Date(v).getTime() || 0 : 0); }
+function ownerKey_(o) { return String(o.email || o.name).trim().toLowerCase(); }
+
+function commishTab_(name) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  return ss.getSheetByName(name) || ss.insertSheet(name);
+}
+
+// Writes one Commish tab: a summary line in row 1, headers in row 2, data from row 3, with a filter for sorting.
+function writeCommish_(sh, head, data, summary, fmt) {
+  var f = sh.getFilter(); if (f) f.remove();
+  sh.clear();
+  sh.getRange(1, 1).setValue(summary).setFontWeight('bold');
+  sh.getRange(2, 1, 1, head.length).setValues([head]).setFontWeight('bold').setBackground('#eeeeee');
+  sh.setFrozenRows(2);
+  if (data.length) {
+    var body = sh.getRange(3, 1, data.length, head.length);
+    if (fmt) fmt(sh, data.length);
+    body.setValues(data);
+  }
+  sh.getRange(2, 1, data.length + 1, head.length).createFilter();
+}
+
+function refreshCommish_() {
+  var E = entries_();
+  if (E.missing.length) return;
+  var list = E.rows().map(E.obj).filter(function (o) { return o.team; });
+  var paidN = list.filter(function (o) { return o.paid === true; }).length, unpaidN = list.length - paidN;
+  var owners = {}, order = [];
+  list.forEach(function (o) {
+    var k = ownerKey_(o);
+    if (!owners[k]) { owners[k] = { teams: [], first: o }; order.push(k); }
+    owners[k].teams.push(o);
+  });
+  var tz = Session.getScriptTimeZone(), now = Utilities.formatDate(new Date(), tz, 'MMM d, h:mm a');
+  var totals = list.length + ' teams from ' + order.length + ' owners · ' + paidN + ' paid (' + money_(paidN * ENTRY_FEE) +
+    ') · ' + unpaidN + ' unpaid (' + money_(unpaidN * ENTRY_FEE) + ' owed) · updated ' + now;
+
+  // Teams, newest first. Phone kept as text; Paid as checkboxes; Check Names shaded like on Entries.
+  var teams = list.map(function (o, i) { o._i = i; return o; })
+    .sort(function (a, b) { return ms_(b.time) - ms_(a.time) || b._i - a._i; }); // ties: lower row = newer
+  var tRows = teams.map(function (o) {
+    return [o.time, o.team, o.name, String(o.phone), o.email, o.paid === true, o.points, o.count, o.golfers,
+            o.check || '', o.late || '', o.edited || '', o.id];
+  });
+  writeCommish_(commishTab_(COMMISH_TEAMS), TEAM_HEAD, tRows,
+    totals + '   (A copy of Entries: tick Paid here or on Entries. Other changes go on Entries.)',
+    function (sh, n) {
+      sh.getRange(3, 1, n, 1).setNumberFormat('mmm d, h:mm am/pm');
+      sh.getRange(3, 12, n, 1).setNumberFormat('mmm d, h:mm am/pm');
+      sh.getRange(3, 4, n, 1).setNumberFormat('@');
+      sh.getRange(3, 6, n, 1).insertCheckboxes();
+      sh.getRange(3, 10, n, 1).setBackgrounds(tRows.map(function (r) { return [r[9] ? CHECK_SHADE : null]; }));
+      sh.getRange(3, 9, n, 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
+    });
+
+  // Owners, A-Z by name. Latest entry's phone and address; Owed = unpaid teams x entry fee.
+  var oRows = order.map(function (k) {
+    var t = owners[k].teams, last = t[t.length - 1], paid = t.filter(function (o) { return o.paid === true; }).length;
+    return [last.name, last.email, String(last.phone), last.address || '', t.length, paid, (t.length - paid) * ENTRY_FEE,
+            t.map(function (o) { return o.team; }).join(', '), owners[k].first.time];
+  }).sort(function (a, b) { return String(a[0]).localeCompare(String(b[0])); });
+  writeCommish_(commishTab_(COMMISH_OWNERS), OWNER_HEAD, oRows, totals, function (sh, n) {
+    sh.getRange(3, 3, n, 1).setNumberFormat('@');
+    sh.getRange(3, 7, n, 1).setNumberFormat('$#,##0;-$#,##0;"-"');
+    sh.getRange(3, 9, n, 1).setNumberFormat('mmm d, h:mm am/pm');
+    sh.getRange(3, 7, n, 1).setFontColors(oRows.map(function (r) { return [r[6] > 0 ? '#c0392b' : null]; }));
+  });
+}
+
+function refreshCommish() {
+  refreshCommish_();
+  try { SpreadsheetApp.getUi().alert('Commish Teams and Commish Owners are up to date.'); } catch (x) {}
+}
+
+// Simple trigger. A Paid box ticked on Commish Teams is copied to that team's Paid box on Entries (matched by Entry ID).
+// Any change on Entries (a Paid box, a fixed spelling) rebuilds the Commish tabs.
+function onEdit(e) {
+  try {
+    var sh = e.range.getSheet(), name = sh.getName(), r0 = e.range.getRow(), n = e.range.getNumRows();
+    if (name === COMMISH_TEAMS) {
+      var paidCol = TEAM_HEAD.indexOf('Paid') + 1, idCol = TEAM_HEAD.indexOf('Entry ID') + 1;
+      if (r0 < 3 || e.range.getColumn() > paidCol || e.range.getLastColumn() < paidCol) return;
+      var E = entries_();
+      if (!E.c.paid || !E.c.id || E.sh.getLastRow() < 2) return;
+      var where = {};
+      E.sh.getRange(2, E.c.id, E.sh.getLastRow() - 1, 1).getValues().forEach(function (v, i) { if (v[0]) where[v[0]] = i + 2; });
+      var paid = sh.getRange(r0, paidCol, n, 1).getValues(), ids = sh.getRange(r0, idCol, n, 1).getValues();
+      ids.forEach(function (id, i) { if (where[id[0]]) E.sh.getRange(where[id[0]], E.c.paid).setValue(paid[i][0] === true); });
+      refreshCommish_();
+    } else if (name === SHEET_NAME && r0 + n - 1 >= 2) {
+      refreshCommish_();
+    }
+  } catch (x) {}
+}
+
+function alertMode_() {
+  var v = String(tab_('Settings').getRange(ALERT_ROW, 2).getValue() || '').trim().toLowerCase();
+  if (/^(off|no|none)/.test(v)) return 'off';
+  if (/^(each|every|instant|yes)/.test(v)) return 'each';
+  return 'hourly';
+}
+
+function teamLines_(o, owners) {
+  var tz = Session.getScriptTimeZone(), when = o.time instanceof Date ? Utilities.formatDate(o.time, tz, 'MMM d, h:mm a') : '';
+  var others = (owners[ownerKey_(o)] || []).filter(function (t) { return t !== o.team; });
+  return [o.team + ' - ' + o.name + (when ? ' (' + when + ')' : ''),
+    '   ' + o.phone + ' · ' + o.email,
+    '   ' + o.points + ' points, ' + o.count + ' golfers: ' + o.golfers,
+    '   Paid: ' + (o.paid === true ? 'yes' : 'not yet') + (o.check ? ' · CHECK NAMES: ' + o.check : '') + (o.late ? ' · Late: ' + o.late : '') +
+      (others.length ? ' · Also owns: ' + others.join(', ') : '')].join('\n');
+}
+
+// Emails the owner every team entered or changed since the last alert. ALERT_MARK (Script Property) is the newest
+// Timestamp / Last Edited already reported, so nothing is sent twice and nothing is skipped. Returns teams reported.
+function sendTeamAlerts_() {
+  var props = PropertiesService.getScriptProperties(), mark = Number(props.getProperty('ALERT_MARK') || 0);
+  var E = entries_();
+  if (E.missing.length) return 0;
+  var list = E.rows().map(E.obj).filter(function (o) { return o.team; });
+  var newest = list.reduce(function (m, o) { return Math.max(m, ms_(o.time), ms_(o.edited)); }, mark);
+  // First run, or alerts off: start from now, so turning them on never emails the teams already in.
+  if (!mark || alertMode_() === 'off') { props.setProperty('ALERT_MARK', String(Math.max(newest, Date.now()))); return 0; }
+  var fresh = list.filter(function (o) { return ms_(o.time) > mark; });
+  var changed = list.filter(function (o) { return ms_(o.time) <= mark && ms_(o.edited) > mark; });
+  if (!fresh.length && !changed.length) return 0;
+  if (MailApp.getRemainingDailyQuota() < 5) return 0; // out of emails today; the next hourly check tries again
+
+  var owners = {};
+  list.forEach(function (o) { var k = ownerKey_(o); (owners[k] = owners[k] || []).push(o.team); });
+  var paidN = list.filter(function (o) { return o.paid === true; }).length;
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), tab = ss.getSheetByName(COMMISH_TEAMS);
+  var subject = fresh.length === 1 && !changed.length ? 'FGT new team: ' + fresh[0].team + ' (' + fresh[0].name + ')'
+    : !fresh.length ? 'FGT: ' + changed.length + ' team' + (changed.length === 1 ? '' : 's') + ' changed'
+    : 'FGT: ' + fresh.length + ' new team' + (fresh.length === 1 ? '' : 's') + (changed.length ? ', ' + changed.length + ' changed' : '');
+  var parts = [];
+  if (fresh.length) parts.push('NEW (' + fresh.length + ')\n\n' + fresh.map(function (o) { return teamLines_(o, owners); }).join('\n\n'));
+  if (changed.length) parts.push('CHANGED BY THE PLAYER (' + changed.length + ')\n\n' +
+    changed.map(function (o) { return teamLines_(o, owners); }).join('\n\n'));
+  parts.push('Totals: ' + list.length + ' teams from ' + Object.keys(owners).length + ' owners · ' + paidN + ' paid · ' +
+    (list.length - paidN) + ' unpaid (' + money_((list.length - paidN) * ENTRY_FEE) + ' owed)');
+  parts.push('Commish Teams tab: ' + ss.getUrl() + (tab ? '#gid=' + tab.getSheetId() : '') +
+    '\nChange how often these come in Settings B7 (Each, Hourly or Off).');
+  MailApp.sendEmail({ to: Session.getEffectiveUser().getEmail(), name: 'Fantasy Golf Tour', subject: subject, body: parts.join('\n\n') });
+  props.setProperty('ALERT_MARK', String(newest));
+  return fresh.length + changed.length;
+}
+
+// Hourly timer: alerts (Each and Hourly both use it to catch changes and anything held back) and a Commish refresh.
+function teamAlertTick() {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) return;
+  try {
+    try { sendTeamAlerts_(); } catch (x) {}
+    try { refreshCommish_(); } catch (x) {}
+  } finally { lock.releaseLock(); }
+}
+
+function turnOnTeamAlerts() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'teamAlertTick') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('teamAlertTick').timeBased().everyHours(1).create();
+  var set = tab_('Settings');
+  if (set.getRange(ALERT_ROW, 1).getValue() !== ALERT_LABEL) set.getRange(ALERT_ROW, 1).setValue(ALERT_LABEL);
+  if (!set.getRange(ALERT_ROW, 2).getValue()) set.getRange(ALERT_ROW, 2).setValue('Hourly');
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('ALERT_MARK')) props.setProperty('ALERT_MARK', String(Date.now()));
+  refreshCommish_();
+  SpreadsheetApp.getUi().alert('New team alerts are on (Settings B7 is "' + set.getRange(ALERT_ROW, 2).getValue() + '").\n\n' +
+    'Each = an email for every new team. Hourly = one summary email an hour, only when something is new or changed. ' +
+    'Off = none. Teams already entered are not emailed: see the Commish Teams tab.');
 }
 
 // ---- Backups (copies of the whole Sheet in a private Drive folder) --------------------------------
@@ -1075,8 +1272,11 @@ function setupSheets() {
   if (!set.getRange(5, 1).getValue()) {
     set.getRange(5, 1).setValue('Entries closed (type Yes to show lineups on the dashboard)');
   }
+  if (set.getRange(ALERT_ROW, 1).getValue() !== ALERT_LABEL) set.getRange(ALERT_ROW, 1).setValue(ALERT_LABEL);
+  if (!set.getRange(ALERT_ROW, 2).getValue()) set.getRange(ALERT_ROW, 2).setValue('Hourly');
   refreshGolfers();
   rebuildLineupsAndStandings();
+  refreshCommish_();
 }
 
 // Brings the header row of each extra tab up to date (tabs made by an older version have old headers).
