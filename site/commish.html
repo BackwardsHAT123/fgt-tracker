@@ -79,6 +79,10 @@
     font-size: 11px; color: var(--muted); cursor: pointer; min-width: 56px; }
   .paid input { width: 26px; height: 26px; accent-color: var(--success); margin: 0; cursor: pointer; }
   .paid.saving { opacity: .5; }
+  .paid .how { font-size: 10px; line-height: 12px; color: var(--success); font-weight: 600; max-width: 64px; text-align: center; overflow-wrap: anywhere; }
+  .method { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; font-size: 14px; color: var(--muted); }
+  .method select { width: auto; flex: 1 1 auto; max-width: 220px; min-height: 40px; padding: 6px 14px; }
+  .bymethod { color: var(--muted); font-size: 13px; margin: -4px 0 12px; }
   .open { all: unset; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 10px 14px 10px 6px; }
   .open:focus-visible { outline: 2px solid var(--accent); border-radius: 8px; }
   .owner { font-weight: 600; }
@@ -119,6 +123,7 @@
 
   <section id="main" hidden>
     <div class="stats" id="stats"></div>
+    <p class="bymethod" id="bymethod" hidden></p>
     <div class="tools">
       <input type="search" id="q" placeholder="Search owner, email or team" aria-label="Search owner, email or team">
       <button class="btn" type="button" id="refresh" aria-label="Reload teams">↻</button>
@@ -150,6 +155,7 @@
   var KEY = "fgt-commish-code";
   var PT = { 1: "#adbcb6", 2: "#96d0ff", 3: "#57c8c6", 4: "#ff57ff", 5: "#fbb457", 6: "#c55657" };
   var code = "", teams = [], fee = C.ENTRY_FEE || 100, filter = "all", open = {};
+  var methods = ["Venmo", "Cash", "Check", "Zelle", "PayPal", "Heldover", "Other"];
   function $(id) { return document.getElementById(id); }
   function esc(t) { var d = document.createElement("div"); d.textContent = t == null ? "" : String(t); return d.innerHTML; }
   function money(n) { return "$" + Math.round(n).toLocaleString("en-US"); }
@@ -183,7 +189,7 @@
         if (r.badCode || r.locked || r.notSetUp) { try { localStorage.removeItem(KEY); } catch (e) {} showLock(fromForm || r.locked || r.notSetUp ? r.error : ""); return; }
         throw new Error(r.error || "Could not load");
       }
-      code = c; teams = r.teams || []; fee = r.fee || fee;
+      code = c; teams = r.teams || []; fee = r.fee || fee; if (r.methods && r.methods.length) methods = r.methods;
       if (fromForm) { try { if ($("remember").checked) localStorage.setItem(KEY, c); else localStorage.removeItem(KEY); } catch (e) {} }
       $("lock").hidden = true; $("loading").hidden = true; $("main").hidden = false;
       render();
@@ -202,6 +208,14 @@
       '<div class="stat"><b>' + Object.keys(owners).length + '</b><span>owners</span></div>' +
       '<div class="stat"><b>' + paid + '</b><span>paid · ' + money(paid * fee) + '</span></div>' +
       '<div class="stat owed"><b>' + unpaid + '</b><span>unpaid · ' + money(owed) + ' owed</span></div>';
+    // Paid teams by payment method, e.g. "Venmo 40 · Cash 3 · No method 2".
+    var by = {}, none = 0;
+    teams.forEach(function (t) { if (!t.paid) return; if (t.method) by[t.method] = (by[t.method] || 0) + 1; else none++; });
+    var parts = Object.keys(by).sort(function (a, b) { return by[b] - by[a] || a.localeCompare(b); })
+      .map(function (k) { return esc(k) + " " + by[k]; });
+    if (none && parts.length) parts.push("no method " + none);
+    $("bymethod").innerHTML = parts.length ? "Paid by: " + parts.join(" · ") : "";
+    $("bymethod").hidden = !parts.length;
   }
 
   function sorted(list) {
@@ -223,7 +237,7 @@
     var list = teams.filter(function (t) {
       if (filter === "paid" && !t.paid) return false;
       if (filter === "unpaid" && t.paid) return false;
-      return !q || fold(t.owner).indexOf(q) >= 0 || fold(t.email).indexOf(q) >= 0 || fold(t.team).indexOf(q) >= 0;
+      return !q || fold(t.owner).indexOf(q) >= 0 || fold(t.email).indexOf(q) >= 0 || fold(t.team).indexOf(q) >= 0 || fold(t.method).indexOf(q) >= 0;
     });
     sorted(list);
     $("count").textContent = list.length === teams.length ? list.length + " teams" : list.length + " of " + teams.length + " teams";
@@ -235,14 +249,20 @@
     var roster = t.golfers.map(function (g) {
       return '<li><span class="pt" style="background:' + (PT[g.p] || PT[1]) + '">' + g.p + '</span>' + esc(g.n) + '</li>';
     }).join("");
+    var opts = methods.slice();
+    if (t.method && opts.indexOf(t.method) < 0) opts.push(t.method);
+    var pick = '<label class="method">Payment method <select data-method="' + esc(t.id) + '" aria-label="Payment method: ' + esc(t.team) + '">' +
+      '<option value="">—</option>' + opts.map(function (m) {
+        return '<option' + (m === t.method ? ' selected' : '') + '>' + esc(m) + '</option>';
+      }).join("") + '</select></label>';
     return '<div class="team' + (t.paid ? '' : ' unpaid') + '" data-id="' + esc(t.id) + '">' +
       '<div class="row"><label class="paid"><input type="checkbox" data-paid="' + esc(t.id) + '"' + (t.paid ? ' checked' : '') +
-      ' aria-label="Paid: ' + esc(t.team) + '">Paid</label>' +
+      ' aria-label="Paid: ' + esc(t.team) + '">Paid' + (t.paid && t.method ? '<span class="how">' + esc(t.method) + '</span>' : '') + '</label>' +
       '<button class="open" type="button" data-open="' + esc(t.id) + '" aria-expanded="' + isOpen + '">' +
       '<span class="owner">' + esc(t.owner) + (t.check ? '<span class="flag">check names</span>' : '') + (t.late ? '<span class="flag">late</span>' : '') +
         (t.credit ? '<span class="flag">' + (oweOf(t) ? 'owes ' + money(oweOf(t)) : 'heldover') + '</span>' : '') + '</span>' +
       '<span class="tname">' + esc(t.team) + '</span><span class="email">' + esc(t.email) + '</span><span class="chev">›</span></button></div>' +
-      '<div class="roster"' + (isOpen ? '' : ' hidden') + '><ol>' + roster + '</ol><div class="meta">' +
+      '<div class="roster"' + (isOpen ? '' : ' hidden') + '>' + pick + '<ol>' + roster + '</ol><div class="meta">' +
       '<span>' + t.points + ' points · ' + t.golfers.length + ' golfers</span>' +
       (t.check ? '<span class="warn">Check spelling: ' + esc(t.check) + '</span>' : '') +
       (t.late ? '<span>Late entry: ' + esc(t.late) + '</span>' : '') +
@@ -258,7 +278,27 @@
     b.setAttribute("aria-expanded", open[id]);
     b.closest(".team").querySelector(".roster").hidden = !open[id];
   });
+  // Picking a payment method saves it and ticks Paid; "—" clears the method and leaves Paid as it is.
+  function saveMethod(sel) {
+    var id = sel.getAttribute("data-method"), t = teams.filter(function (x) { return x.id === id; })[0];
+    if (!t) return;
+    var m = sel.value, was = t.method || "";
+    sel.disabled = true;
+    post({ action: "commishPaid", code: code, id: id, paid: m ? true : t.paid, method: m }).then(function (r) {
+      if (r.badCode || r.locked) { try { localStorage.removeItem(KEY); } catch (x) {} code = ""; showLock(r.error); return; }
+      if (!r.ok) throw new Error(r.error);
+      var newlyPaid = r.paid && !t.paid;
+      t.paid = r.paid; t.method = r.method || "";
+      toast(t.team + ": " + (t.method ? t.method + (newlyPaid ? " · marked paid" : "") : "no payment method"));
+      render();
+    }).catch(function (err) {
+      sel.value = was; sel.disabled = false;
+      toast((err && err.message) || "Couldn't save. Try again.");
+    });
+  }
   $("list").addEventListener("change", function (e) {
+    var sel = e.target.closest("[data-method]");
+    if (sel) { saveMethod(sel); return; }
     var box = e.target.closest("[data-paid]");
     if (!box) return;
     var id = box.getAttribute("data-paid"), want = box.checked, t = teams.filter(function (x) { return x.id === id; })[0];

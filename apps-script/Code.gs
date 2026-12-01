@@ -28,12 +28,18 @@ var EDIT_URL = 'https://fgt-mt.com/team-picker.html?edit=';
 var ENTRY_COLS = { time: 'Timestamp', name: 'Name', phone: 'Phone', email: 'Email', address: 'Address', team: 'Team Name',
   points: 'Points Used', count: '# Golfers', golfers: 'Golfers', key: 'Lineup Key', dup: 'Duplicate Of Row',
   version: 'Points Version', id: 'Entry ID', paid: 'Paid', code: 'Edit Code', edited: 'Last Edited', late: 'Late Entry',
-  check: 'Check Names', credit: 'Credit' };
+  check: 'Check Names', credit: 'Credit', method: 'Payment Method' };
 // Columns that may be absent without stopping Set up tabs or Rebuild (added the first time they are needed).
 // Check Names: write-ins the player added past the page's "We can't find a golfer named ..." warning, so Tom can
 // look at the spelling; the cell and the row's Golfers cell are shaded yellow while it has names.
-var OPTIONAL_COLS = ['late', 'check', 'credit'];
+var OPTIONAL_COLS = ['late', 'check', 'credit', 'method'];
 var CHECK_SHADE = '#fff2cc';
+// Payment Method (Tom, Dec 1 2026): how each team paid. A dropdown on Entries and Commish Teams and on the phone page;
+// other text is allowed too. Teams fully covered by heldover winnings get "Heldover" automatically.
+var PAY_METHODS = ['Venmo', 'Cash', 'Check', 'Zelle', 'PayPal', 'Heldover', 'Other'];
+function payMethodRule_() {
+  return SpreadsheetApp.newDataValidation().requireValueInList(PAY_METHODS, true).setAllowInvalid(true).build();
+}
 
 // Late entries (after the deadline), by a one-time link Tom makes from the FGT menu: team-picker.html?late=<code>.
 // Tom's rule (Nov 2026): during an event, a late team is let in with full credit; once an event has finished, a late
@@ -223,10 +229,11 @@ function doPost(e) {
     vals.time = new Date(); vals.id = entryId; vals.paid = false; vals.code = code;
     // Heldover winnings (Credits tab): this owner's nth team takes whatever credit is left after the earlier ones.
     var credit = cred ? creditFor_(cred, rows.map(E.obj).filter(function (o) { return o.team && cred.has(o.email); }).length) : null;
-    if (credit) { vals.credit = credit.text; vals.paid = credit.owe === 0; }
+    if (credit) { vals.credit = credit.text; vals.paid = credit.owe === 0; if (vals.paid) vals.method = 'Heldover'; }
     if (late) vals.late = late.after ? 'After ' + late.after + ' (those players blocked)' : 'During ' + late.during + ' (full credit)';
     E.sh.appendRow(E.toRow(vals));
     shadeCheck_(E, E.sh.getLastRow(), unknownNames);
+    try { if (E.c.method) E.sh.getRange(E.sh.getLastRow(), E.c.method).setDataValidation(payMethodRule_()); } catch (x) {}
     if (late) useLate_(d.late, entryId, team);
     try { E.sh.getRange(E.sh.getLastRow(), E.c.paid).insertCheckboxes().setValue(vals.paid); } catch (x) {}
 
@@ -668,7 +675,7 @@ function applyCredits() {
   }
   var groups = creditGroups_();
   if (!groups.length) { ui.alert('The Credits tab has no rows with a heldover number and an email yet.'); return; }
-  var E = entries_(['credit']), rows = E.rows(), done = [], summary = [];
+  var E = entries_(['credit', 'method']), rows = E.rows(), done = [], summary = [];
   groups.forEach(function (g) {
     var n = 0;
     rows.forEach(function (r, i) {
@@ -677,7 +684,10 @@ function applyCredits() {
       var c = creditFor_(g, n++);
       if (!c || o.credit) return;
       E.sh.getRange(i + 2, E.c.credit).setValue(c.text);
-      if (!c.owe) E.sh.getRange(i + 2, E.c.paid).setValue(true);
+      if (!c.owe) {
+        E.sh.getRange(i + 2, E.c.paid).setValue(true);
+        if (!o.method) E.sh.getRange(i + 2, E.c.method).setDataValidation(payMethodRule_()).setValue('Heldover');
+      }
       done.push(o.team + ' (' + g.owner + '): ' + c.text + (o.paid === true ? '  [Paid was already ticked: check they did not also Venmo]' : ''));
     });
     summary.push(g.owner + ': ' + n + ' team' + (n === 1 ? '' : 's') + ' entered of ' + g.credit + ' heldover');
@@ -730,13 +740,14 @@ function emailUnpaidList(opts) {
 // Two private tabs rebuilt from Entries: "Commish Teams" (one row per team, newest first) and "Commish Owners"
 // (one row per person, grouped by email). They hold contact info like Entries, so they stay out of the dashboard
 // feed (dashboardData_ never reads them). Rebuilt after every new team or edit, hourly by the alert timer, when the
-// Sheet opens, and from the menu. Everything on them is a copy except the Paid boxes on Commish Teams: ticking one
-// ticks that team's Paid box on Entries (onEdit), so Tom can work from this tab alone.
+// Sheet opens, and from the menu. Everything on them is a copy except the Paid boxes and Payment Method dropdowns on
+// Commish Teams: changing one changes that team on Entries (onEdit), so Tom can work from this tab alone.
 
 var COMMISH_TEAMS = 'Commish Teams', COMMISH_OWNERS = 'Commish Owners';
-var TEAM_HEAD = ['Entered', 'Team Name', 'Owner', 'Phone', 'Email', 'Paid', 'Points', '# Golfers', 'Lineup',
+var TEAM_HEAD = ['Entered', 'Team Name', 'Owner', 'Phone', 'Email', 'Paid', 'Payment Method', 'Points', '# Golfers', 'Lineup',
                  'Check Names', 'Late Entry', 'Last Edited', 'Entry ID', 'Credit'];
-var OWNER_HEAD = ['Owner', 'Email', 'Phone', 'Address', 'Teams', 'Paid', 'Owed', 'Team Names', 'First Entered'];
+var OWNER_HEAD = ['Owner', 'Email', 'Phone', 'Address', 'Teams', 'Paid', 'Owed', 'Payment Methods', 'Team Names', 'First Entered'];
+function tcol_(h) { return TEAM_HEAD.indexOf(h) + 1; }
 // Settings B7: New team alerts. "Each" = an email the moment a team comes in (plus the hourly check for changed
 // teams), "Hourly" = one summary email per hour with anything new or changed, "Off" = none. Each uses two emails
 // per entry (the player's confirmation plus Tom's), and Gmail allows about 100 a day, so Each falls back to the
@@ -786,18 +797,20 @@ function refreshCommish_() {
   var teams = list.map(function (o, i) { o._i = i; return o; })
     .sort(function (a, b) { return ms_(b.time) - ms_(a.time) || b._i - a._i; }); // ties: lower row = newer
   var tRows = teams.map(function (o) {
-    return [o.time, o.team, o.name, String(o.phone), o.email, o.paid === true, o.points, o.count, o.golfers,
+    return [o.time, o.team, o.name, String(o.phone), o.email, o.paid === true, o.method || '', o.points, o.count, o.golfers,
             o.check || '', o.late || '', o.edited || '', o.id, o.credit || ''];
   });
+  var chk = tcol_('Check Names');
   writeCommish_(commishTab_(COMMISH_TEAMS), TEAM_HEAD, tRows,
-    totals + '   (A copy of Entries: tick Paid here or on Entries. Other changes go on Entries.)',
+    totals + '   (A copy of Entries: set Paid and Payment Method here or on Entries. Other changes go on Entries.)',
     function (sh, n) {
-      sh.getRange(3, 1, n, 1).setNumberFormat('mmm d, h:mm am/pm');
-      sh.getRange(3, 12, n, 1).setNumberFormat('mmm d, h:mm am/pm');
-      sh.getRange(3, 4, n, 1).setNumberFormat('@');
-      sh.getRange(3, 6, n, 1).insertCheckboxes();
-      sh.getRange(3, 10, n, 1).setBackgrounds(tRows.map(function (r) { return [r[9] ? CHECK_SHADE : null]; }));
-      sh.getRange(3, 9, n, 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
+      sh.getRange(3, tcol_('Entered'), n, 1).setNumberFormat('mmm d, h:mm am/pm');
+      sh.getRange(3, tcol_('Last Edited'), n, 1).setNumberFormat('mmm d, h:mm am/pm');
+      sh.getRange(3, tcol_('Phone'), n, 1).setNumberFormat('@');
+      sh.getRange(3, tcol_('Paid'), n, 1).insertCheckboxes();
+      sh.getRange(3, tcol_('Payment Method'), n, 1).setDataValidation(payMethodRule_());
+      sh.getRange(3, chk, n, 1).setBackgrounds(tRows.map(function (r) { return [r[chk - 1] ? CHECK_SHADE : null]; }));
+      sh.getRange(3, tcol_('Lineup'), n, 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
     });
 
   // Owners, A-Z by name. Latest entry's phone and address; Owed = what their unpaid teams owe (heldover credit counted).
@@ -805,12 +818,13 @@ function refreshCommish_() {
     var t = owners[k].teams, last = t[t.length - 1], paid = t.filter(function (o) { return o.paid === true; }).length;
     return [last.name, last.email, String(last.phone), last.address || '', t.length, paid,
             t.reduce(function (s, o) { return s + oweFor_(o); }, 0),
+            t.map(function (o) { return o.method; }).filter(function (m, i, a) { return m && a.indexOf(m) === i; }).join(', '),
             t.map(function (o) { return o.team; }).join(', '), owners[k].first.time];
   }).sort(function (a, b) { return String(a[0]).localeCompare(String(b[0])); });
   writeCommish_(commishTab_(COMMISH_OWNERS), OWNER_HEAD, oRows, totals, function (sh, n) {
     sh.getRange(3, 3, n, 1).setNumberFormat('@');
     sh.getRange(3, 7, n, 1).setNumberFormat('$#,##0;-$#,##0;"-"');
-    sh.getRange(3, 9, n, 1).setNumberFormat('mmm d, h:mm am/pm');
+    sh.getRange(3, 10, n, 1).setNumberFormat('mmm d, h:mm am/pm');
     sh.getRange(3, 7, n, 1).setFontColors(oRows.map(function (r) { return [r[6] > 0 ? '#c0392b' : null]; }));
   });
 }
@@ -820,20 +834,28 @@ function refreshCommish() {
   try { SpreadsheetApp.getUi().alert('Commish Teams and Commish Owners are up to date.'); } catch (x) {}
 }
 
-// Simple trigger. A Paid box ticked on Commish Teams is copied to that team's Paid box on Entries (matched by Entry ID).
-// Any change on Entries (a Paid box, a fixed spelling) rebuilds the Commish tabs.
+// Simple trigger. A Paid box or Payment Method changed on Commish Teams is copied to that team on Entries (matched by
+// Entry ID). Picking a method for an unpaid team also ticks Paid. Any change on Entries rebuilds the Commish tabs.
 function onEdit(e) {
   try {
     var sh = e.range.getSheet(), name = sh.getName(), r0 = e.range.getRow(), n = e.range.getNumRows();
     if (name === COMMISH_TEAMS) {
-      var paidCol = TEAM_HEAD.indexOf('Paid') + 1, idCol = TEAM_HEAD.indexOf('Entry ID') + 1;
-      if (r0 < 3 || e.range.getColumn() > paidCol || e.range.getLastColumn() < paidCol) return;
-      var E = entries_();
+      var paidCol = tcol_('Paid'), methCol = tcol_('Payment Method'), idCol = tcol_('Entry ID');
+      var c0 = e.range.getColumn(), c1 = e.range.getLastColumn();
+      var hitPaid = c0 <= paidCol && c1 >= paidCol, hitMeth = c0 <= methCol && c1 >= methCol;
+      if (r0 < 3 || (!hitPaid && !hitMeth)) return;
+      var E = entries_(hitMeth ? ['method'] : null);
       if (!E.c.paid || !E.c.id || E.sh.getLastRow() < 2) return;
       var where = {};
       E.sh.getRange(2, E.c.id, E.sh.getLastRow() - 1, 1).getValues().forEach(function (v, i) { if (v[0]) where[v[0]] = i + 2; });
-      var paid = sh.getRange(r0, paidCol, n, 1).getValues(), ids = sh.getRange(r0, idCol, n, 1).getValues();
-      ids.forEach(function (id, i) { if (where[id[0]]) E.sh.getRange(where[id[0]], E.c.paid).setValue(paid[i][0] === true); });
+      var paid = sh.getRange(r0, paidCol, n, 1).getValues(), meth = sh.getRange(r0, methCol, n, 1).getValues();
+      var ids = sh.getRange(r0, idCol, n, 1).getValues();
+      ids.forEach(function (id, i) {
+        var row = where[id[0]]; if (!row) return;
+        var m = String(meth[i][0] || '').trim(), p = paid[i][0] === true || (hitMeth && !!m);
+        if (hitPaid || p) E.sh.getRange(row, E.c.paid).setValue(p);
+        if (hitMeth) E.sh.getRange(row, E.c.method).setDataValidation(payMethodRule_()).setValue(clean_(m));
+      });
       refreshCommish_();
     } else if (name === SHEET_NAME && r0 + n - 1 >= 2) {
       refreshCommish_();
@@ -854,7 +876,7 @@ function teamLines_(o, owners) {
   return [o.team + ' - ' + o.name + (when ? ' (' + when + ')' : ''),
     '   ' + o.phone + ' · ' + o.email,
     '   ' + o.points + ' points, ' + o.count + ' golfers: ' + o.golfers,
-    '   Paid: ' + (o.paid === true ? 'yes' : 'not yet') + (o.credit ? ' (' + o.credit + ')' : '') + (o.check ? ' · CHECK NAMES: ' + o.check : '') + (o.late ? ' · Late: ' + o.late : '') +
+    '   Paid: ' + (o.paid === true ? 'yes' + (o.method ? ', ' + o.method : '') : 'not yet') + (o.credit ? ' (' + o.credit + ')' : '') + (o.check ? ' · CHECK NAMES: ' + o.check : '') + (o.late ? ' · Late: ' + o.late : '') +
       (others.length ? ' · Also owns: ' + others.join(', ') : '')].join('\n');
 }
 
@@ -951,22 +973,29 @@ function commishData_(d) {
              paid: o.paid === true, points: Number(o.points) || 0, golfers: golferList_(o.golfers),
              entered: o.time instanceof Date ? o.time.toISOString() : String(o.time || ''),
              edited: o.edited instanceof Date ? o.edited.toISOString() : '', check: String(o.check || ''), late: String(o.late || ''),
-             credit: String(o.credit || ''), owe: oweFor_(o) };
+             credit: String(o.credit || ''), owe: oweFor_(o), method: String(o.method || '') };
   });
-  return json_({ ok: true, fee: ENTRY_FEE, closed: entriesClosed_(), teams: teams });
+  return json_({ ok: true, fee: ENTRY_FEE, closed: entriesClosed_(), teams: teams, methods: PAY_METHODS });
 }
 
+// Sets a team's Paid box and, when the page sends one, its Payment Method ('' clears it).
 function commishPaid_(d) {
   var bad = commishAuth_(d.code);
   if (bad) return json_(bad);
-  var E = entries_();
+  var hasMethod = typeof d.method === 'string';
+  var E = entries_(hasMethod ? ['method'] : null);
   if (!E.c.paid || !E.c.id) return json_({ ok: false, error: 'The Entries tab needs Paid and Entry ID columns.' });
   var ids = E.sh.getLastRow() < 2 ? [] : E.sh.getRange(2, E.c.id, E.sh.getLastRow() - 1, 1).getValues();
   for (var i = 0; i < ids.length; i++) {
     if (String(ids[i][0]) === String(d.id) && d.id) {
       E.sh.getRange(i + 2, E.c.paid).setValue(d.paid === true);
+      var method = E.c.method ? String(E.sh.getRange(i + 2, E.c.method).getValue() || '') : '';
+      if (hasMethod) {
+        method = clean_(d.method).slice(0, 40);
+        E.sh.getRange(i + 2, E.c.method).setDataValidation(payMethodRule_()).setValue(method);
+      }
       try { refreshCommish_(); } catch (x) {}
-      return json_({ ok: true, id: String(d.id), paid: d.paid === true });
+      return json_({ ok: true, id: String(d.id), paid: d.paid === true, method: method });
     }
   }
   return json_({ ok: false, error: 'That team was not found (deleted from Entries?). Reload the page.' });
@@ -1426,7 +1455,7 @@ function turnOnTimer() {
 function setupSheets() {
   // Finds the Entries columns by header (adding any that are missing at the right end). Headers are never
   // rewritten by position, so Tom's own column order is kept.
-  var E = entries_(['code', 'edited', 'late', 'check', 'credit']), n = E.sh.getLastRow() - 1;
+  var E = entries_(['code', 'edited', 'late', 'check', 'credit', 'method']), n = E.sh.getLastRow() - 1;
   if (E.missing.length) {
     var m = 'Stopped: the Entries tab has no column headed ' + E.missing.map(function (h) { return '"' + h + '"'; }).join(', ') +
       '. Type that header above the right column (exact name), then run Set up tabs again. Nothing was changed.';
@@ -1443,6 +1472,13 @@ function setupSheets() {
     // never wipe out data. Private: the dashboard never reads the Entries tab.
     var pr = E.sh.getRange(2, E.c.paid, n, 1);
     if (!pr.getDataValidation() && pr.getValues().every(function (v) { return v[0] === '' || v[0] === false; })) pr.insertCheckboxes();
+    // Payment Method: a dropdown on every row (other text still allowed). Fully heldover teams default to "Heldover".
+    var mr = E.sh.getRange(2, E.c.method, n, 1), mv = mr.getValues();
+    mr.setDataValidation(payMethodRule_());
+    var cv2 = E.sh.getRange(2, E.c.credit, n, 1).getValues(), pv = pr.getValues();
+    if (mv.some(function (m, i) { return !m[0] && pv[i][0] === true && /^Paid from heldover/.test(cv2[i][0]); })) {
+      mr.setValues(mv.map(function (m, i) { return [m[0] || (pv[i][0] === true && /^Paid from heldover/.test(cv2[i][0]) ? 'Heldover' : '')]; }));
+    }
   }
   Object.keys(TABS).forEach(tab_);
   fixHeaders_();
