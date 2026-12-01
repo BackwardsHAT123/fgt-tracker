@@ -477,3 +477,4 @@ Dated history for FGT Tracker. Split off from the working notes on 2026-11-18. A
 - Tests (scratchpad t/): `win.gs.js` 8 checks with a fake Sheet (order, ties, join, send once, corrected resend), `win.page.js` jsdom phone view checks; earlier commish test still passes.
 - Tom: paste Code.gs + redeploy. The tab appears on the next Commish refresh (open the Sheet or FGT > Refresh the Commish tabs).
 - Dec 1: Tom pasted Code.gs and redeployed with the winner summary. First real check comes with the first 2027 results (January).
+- Dec 1: commish.html team list now opens sorted Newest first (Tom); other sorts still in the menu.
