@@ -155,7 +155,7 @@
   var KEY = "fgt-commish-code";
   var PT = { 1: "#adbcb6", 2: "#96d0ff", 3: "#57c8c6", 4: "#ff57ff", 5: "#fbb457", 6: "#c55657" };
   var code = "", teams = [], fee = C.ENTRY_FEE || 100, filter = "all", open = {};
-  var methods = ["Venmo", "Cash", "Check", "Zelle", "PayPal", "Heldover", "Other"];
+  var methods = ["Venmo", "Cash", "Check", "PayPal", "Heldover", "Other"];
   function $(id) { return document.getElementById(id); }
   function esc(t) { var d = document.createElement("div"); d.textContent = t == null ? "" : String(t); return d.innerHTML; }
   function money(n) { return "$" + Math.round(n).toLocaleString("en-US"); }

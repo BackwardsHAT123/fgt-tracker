@@ -36,7 +36,7 @@ var OPTIONAL_COLS = ['late', 'check', 'credit', 'method'];
 var CHECK_SHADE = '#fff2cc';
 // Payment Method (Tom, Dec 1 2026): how each team paid. A dropdown on Entries and Commish Teams and on the phone page;
 // other text is allowed too. Teams fully covered by heldover winnings get "Heldover" automatically.
-var PAY_METHODS = ['Venmo', 'Cash', 'Check', 'Zelle', 'PayPal', 'Heldover', 'Other'];
+var PAY_METHODS = ['Venmo', 'Cash', 'Check', 'PayPal', 'Heldover', 'Other'];
 function payMethodRule_() {
   return SpreadsheetApp.newDataValidation().requireValueInList(PAY_METHODS, true).setAllowInvalid(true).build();
 }
