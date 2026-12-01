@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>FGT Commish</title>
+<meta name="color-scheme" content="light dark">
+<script>
+  (function () {
+    var t = null;
+    try { var v = localStorage.getItem("fgt-theme"); if (v === "light" || v === "dark") t = v; } catch (e) {}
+    if (!t) t = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", t);
+  })();
+</script>
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="stylesheet" href="sitebar.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap">
+<style>
+  /* Commissioner page. Public file, private data: the teams come from Apps Script only with Tom's code
+     (Script Property COMMISH_CODE, set from the Sheet's FGT menu). Not linked from the site header. */
+  :root {
+    color-scheme: dark;
+    --surface: #262524; --raised: #1c1a17; --ink: #f2eee8; --muted: #b3b2ae;
+    --hair: #3a3733; --border: #8a877d;
+    --accent: #ed7437; --on-accent: #121310; --accent-text: #ed7437;
+    --success: #79bc76; --on-success: #121310; --danger: #ea6275; --amber: #eaa945;
+    --sans: "Inter", system-ui, -apple-system, sans-serif;
+    --head: "Barlow Condensed", "Arial Narrow", sans-serif;
+    --radius-md: 12px; --radius-pill: 999px;
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --surface: #f2eee8; --raised: #fbf9f5; --ink: #121310; --muted: #5a574e;
+    --hair: #d9d3c8; --border: #8d887b;
+    --accent-text: #a8420f; --success: #38763a; --on-success: #fffeff; --danger: #b3263d;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--surface); color: var(--ink); font: 400 16px/22px var(--sans);
+    font-variant-numeric: tabular-nums; }
+  a { color: var(--accent-text); }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 0 16px 80px; }
+  h1 { font-family: var(--head); font-size: 34px; line-height: 38px; margin: 20px 0 4px; font-weight: 700; }
+  .sub { color: var(--muted); margin: 0 0 12px; font-size: 14px; }
+  .card { background: var(--raised); border: 1px solid var(--hair); border-radius: var(--radius-md); padding: 16px; }
+  input[type=text], input[type=password], input[type=search], select {
+    font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius-pill); padding: 10px 16px; width: 100%; min-height: 44px; }
+  .btn { font: 600 15px/20px var(--sans); border-radius: var(--radius-pill); padding: 11px 18px; min-height: 44px;
+    border: 1px solid var(--border); background: transparent; color: var(--ink); cursor: pointer; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .err { color: var(--danger); font-size: 14px; margin: 8px 0 0; min-height: 20px; }
+  .lock form { display: grid; gap: 12px; }
+  .check { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 14px; }
+
+  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 4px 0 12px; }
+  @media (max-width: 520px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .stat { background: var(--raised); border: 1px solid var(--hair); border-radius: var(--radius-md); padding: 8px 12px; }
+  .stat b { display: block; font-family: var(--head); font-size: 26px; line-height: 28px; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  .stat.owed b { color: var(--danger); }
+  .tools { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-bottom: 8px; }
+  .seg { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; align-items: center; }
+  .chip { font: 500 14px/18px var(--sans); border: 1px solid var(--border); background: transparent; color: var(--ink);
+    border-radius: var(--radius-pill); padding: 8px 14px; min-height: 38px; cursor: pointer; }
+  .chip[aria-pressed=true] { background: var(--success); border-color: var(--success); color: var(--on-success); }
+  .seg select { width: auto; flex: 1 1 150px; min-height: 38px; padding: 6px 14px; }
+  .count { color: var(--muted); font-size: 13px; margin: 0 0 8px; }
+
+  .team { background: var(--raised); border: 1px solid var(--hair); border-radius: var(--radius-md); margin: 0 0 8px; }
+  .team.unpaid { border-left: 4px solid var(--danger); }
+  .row { display: grid; grid-template-columns: auto 1fr; align-items: stretch; }
+  .paid { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 10px 6px 10px 12px;
+    font-size: 11px; color: var(--muted); cursor: pointer; min-width: 56px; }
+  .paid input { width: 26px; height: 26px; accent-color: var(--success); margin: 0; cursor: pointer; }
+  .paid.saving { opacity: .5; }
+  .open { all: unset; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 10px 14px 10px 6px; }
+  .open:focus-visible { outline: 2px solid var(--accent); border-radius: 8px; }
+  .owner { font-weight: 600; }
+  .tname { font-family: var(--head); font-size: 20px; line-height: 22px; font-weight: 600; grid-column: 1; }
+  .email { color: var(--muted); font-size: 13px; grid-column: 1; overflow-wrap: anywhere; }
+  .chev { grid-column: 2; grid-row: 1 / span 3; align-self: center; color: var(--muted); transition: transform .15s; }
+  .open[aria-expanded=true] .chev { transform: rotate(90deg); }
+  .flag { display: inline-block; font-size: 11px; font-weight: 600; border-radius: var(--radius-pill); padding: 1px 8px; margin-left: 6px;
+    background: var(--amber); color: var(--on-accent); vertical-align: 2px; }
+  .roster { border-top: 1px solid var(--hair); padding: 10px 14px 14px; }
+  .roster ol { list-style: none; margin: 0 0 10px; padding: 0; columns: 2; column-gap: 16px; }
+  .roster li { display: flex; gap: 8px; align-items: center; padding: 3px 0; break-inside: avoid; font-size: 15px; }
+  .pt { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #121310; }
+  .meta { color: var(--muted); font-size: 13px; display: grid; gap: 4px; }
+  .meta a { font-weight: 600; }
+  .warn { color: var(--danger); }
+  @media (max-width: 420px) { .roster ol { columns: 1; } }
+  .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--ink); color: var(--surface);
+    padding: 10px 16px; border-radius: var(--radius-pill); font-size: 14px; max-width: 90vw; }
+</style>
+</head>
+<body data-page="commish">
+<div id="sitebar"></div>
+<div class="wrap">
+  <h1>Commish</h1>
+  <p class="sub">Private: teams, owners and payments. Only for the commissioner.</p>
+
+  <section class="card lock" id="lock" hidden>
+    <form id="lockForm" autocomplete="on">
+      <input type="text" name="username" value="FGT commissioner" autocomplete="username" hidden>
+      <label for="code">Commissioner code</label>
+      <input type="password" id="code" autocomplete="current-password" autocapitalize="off" spellcheck="false" required>
+      <label class="check"><input type="checkbox" id="remember" checked> Remember on this phone</label>
+      <button class="btn primary" type="submit" id="unlockBtn">Open</button>
+      <p class="err" id="lockErr" role="alert"></p>
+    </form>
+  </section>
+
+  <section id="main" hidden>
+    <div class="stats" id="stats"></div>
+    <div class="tools">
+      <input type="search" id="q" placeholder="Search owner, email or team" aria-label="Search owner, email or team">
+      <button class="btn" type="button" id="refresh" aria-label="Reload teams">↻</button>
+    </div>
+    <div class="seg">
+      <button class="chip" type="button" data-f="all" aria-pressed="true">All</button>
+      <button class="chip" type="button" data-f="unpaid" aria-pressed="false">Unpaid</button>
+      <button class="chip" type="button" data-f="paid" aria-pressed="false">Paid</button>
+      <select id="sort" aria-label="Sort">
+        <option value="unpaid">Unpaid first</option>
+        <option value="paidfirst">Paid first</option>
+        <option value="new">Newest first</option>
+        <option value="owner">Owner A–Z</option>
+        <option value="team">Team A–Z</option>
+      </select>
+    </div>
+    <p class="count" id="count"></p>
+    <div id="list"></div>
+    <p class="sub" style="margin-top:20px"><button class="btn" type="button" id="signout">Sign out on this phone</button></p>
+  </section>
+  <p class="sub" id="loading">Loading…</p>
+</div>
+<div class="toast" id="toast" hidden></div>
+<script src="config.js"></script>
+<script src="sitebar.js"></script>
+<script>
+(function () {
+  var C = window.FGT_CONFIG || {};
+  var KEY = "fgt-commish-code";
+  var PT = { 1: "#adbcb6", 2: "#96d0ff", 3: "#57c8c6", 4: "#ff57ff", 5: "#fbb457", 6: "#c55657" };
+  var code = "", teams = [], fee = C.ENTRY_FEE || 100, filter = "all", open = {};
+  function $(id) { return document.getElementById(id); }
+  function esc(t) { var d = document.createElement("div"); d.textContent = t == null ? "" : String(t); return d.innerHTML; }
+  function money(n) { return "$" + Math.round(n).toLocaleString("en-US"); }
+  function post(obj) {
+    return fetch(C.SCRIPT_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(obj) })
+      .then(function (r) { return r.json(); });
+  }
+  var toastT;
+  function toast(msg) { var t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(function () { t.hidden = true; }, 3500); }
+  function fold(s) { return String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, ""); }
+  function when(iso) {
+    var d = new Date(iso); if (isNaN(d)) return "";
+    return d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  }
+
+  function showLock(msg) {
+    $("loading").hidden = true; $("main").hidden = true; $("lock").hidden = false;
+    $("lockErr").textContent = msg || ""; $("unlockBtn").disabled = false;
+    setTimeout(function () { $("code").focus(); }, 50);
+  }
+  function load(c, fromForm) {
+    $("unlockBtn").disabled = true;
+    return post({ action: "commish", code: c }).then(function (r) {
+      if (!r.ok) {
+        if (r.badCode || r.locked || r.notSetUp) { try { localStorage.removeItem(KEY); } catch (e) {} showLock(fromForm || r.locked || r.notSetUp ? r.error : ""); return; }
+        throw new Error(r.error || "Could not load");
+      }
+      code = c; teams = r.teams || []; fee = r.fee || fee;
+      if (fromForm) { try { if ($("remember").checked) localStorage.setItem(KEY, c); else localStorage.removeItem(KEY); } catch (e) {} }
+      $("lock").hidden = true; $("loading").hidden = true; $("main").hidden = false;
+      render();
+    }).catch(function () {
+      $("unlockBtn").disabled = false; $("loading").hidden = true;
+      if (!code) showLock("Couldn't reach the Sheet. Check your connection and try again."); else toast("Couldn't reach the Sheet. Try ↻ again.");
+    });
+  }
+
+  function stats() {
+    var owners = {}, paid = 0;
+    teams.forEach(function (t) { owners[fold(t.email || t.owner)] = 1; if (t.paid) paid++; });
+    var unpaid = teams.length - paid;
+    $("stats").innerHTML =
+      '<div class="stat"><b>' + teams.length + '</b><span>teams</span></div>' +
+      '<div class="stat"><b>' + Object.keys(owners).length + '</b><span>owners</span></div>' +
+      '<div class="stat"><b>' + paid + '</b><span>paid · ' + money(paid * fee) + '</span></div>' +
+      '<div class="stat owed"><b>' + unpaid + '</b><span>unpaid · ' + money(unpaid * fee) + ' owed</span></div>';
+  }
+
+  function sorted(list) {
+    var s = $("sort").value, by = {
+      owner: function (a, b) { return fold(a.owner).localeCompare(fold(b.owner)) || fold(a.team).localeCompare(fold(b.team)); },
+      team: function (a, b) { return fold(a.team).localeCompare(fold(b.team)); },
+      "new": function (a, b) { return String(b.entered).localeCompare(String(a.entered)); }
+    };
+    if (s === "unpaid" || s === "paidfirst") {
+      var first = s === "unpaid" ? false : true;
+      return list.sort(function (a, b) { return (a.paid === first ? -1 : 0) - (b.paid === first ? -1 : 0) || by.owner(a, b); });
+    }
+    return list.sort(by[s]);
+  }
+
+  function render() {
+    stats();
+    var q = fold($("q").value.trim());
+    var list = teams.filter(function (t) {
+      if (filter === "paid" && !t.paid) return false;
+      if (filter === "unpaid" && t.paid) return false;
+      return !q || fold(t.owner).indexOf(q) >= 0 || fold(t.email).indexOf(q) >= 0 || fold(t.team).indexOf(q) >= 0;
+    });
+    sorted(list);
+    $("count").textContent = list.length === teams.length ? list.length + " teams" : list.length + " of " + teams.length + " teams";
+    $("list").innerHTML = list.length ? list.map(card).join("") : '<p class="sub">No teams match.</p>';
+  }
+
+  function card(t) {
+    var isOpen = !!open[t.id];
+    var roster = t.golfers.map(function (g) {
+      return '<li><span class="pt" style="background:' + (PT[g.p] || PT[1]) + '">' + g.p + '</span>' + esc(g.n) + '</li>';
+    }).join("");
+    return '<div class="team' + (t.paid ? '' : ' unpaid') + '" data-id="' + esc(t.id) + '">' +
+      '<div class="row"><label class="paid"><input type="checkbox" data-paid="' + esc(t.id) + '"' + (t.paid ? ' checked' : '') +
+      ' aria-label="Paid: ' + esc(t.team) + '">Paid</label>' +
+      '<button class="open" type="button" data-open="' + esc(t.id) + '" aria-expanded="' + isOpen + '">' +
+      '<span class="owner">' + esc(t.owner) + (t.check ? '<span class="flag">check names</span>' : '') + (t.late ? '<span class="flag">late</span>' : '') + '</span>' +
+      '<span class="tname">' + esc(t.team) + '</span><span class="email">' + esc(t.email) + '</span><span class="chev">›</span></button></div>' +
+      '<div class="roster"' + (isOpen ? '' : ' hidden') + '><ol>' + roster + '</ol><div class="meta">' +
+      '<span>' + t.points + ' points · ' + t.golfers.length + ' golfers</span>' +
+      (t.check ? '<span class="warn">Check spelling: ' + esc(t.check) + '</span>' : '') +
+      (t.late ? '<span>Late entry: ' + esc(t.late) + '</span>' : '') +
+      '<span><a href="mailto:' + esc(t.email) + '">Email</a> · <a href="tel:' + esc(String(t.phone).replace(/[^\d+]/g, '')) + '">' + esc(t.phone) + '</a></span>' +
+      '<span>Entered ' + esc(when(t.entered)) + (t.edited ? ' · changed ' + esc(when(t.edited)) : '') + '</span></div></div></div>';
+  }
+
+  $("list").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-open]");
+    if (!b) return;
+    var id = b.getAttribute("data-open"); open[id] = !open[id];
+    b.setAttribute("aria-expanded", open[id]);
+    b.closest(".team").querySelector(".roster").hidden = !open[id];
+  });
+  $("list").addEventListener("change", function (e) {
+    var box = e.target.closest("[data-paid]");
+    if (!box) return;
+    var id = box.getAttribute("data-paid"), want = box.checked, t = teams.filter(function (x) { return x.id === id; })[0];
+    if (!t) return;
+    var label = box.parentNode; label.classList.add("saving"); box.disabled = true;
+    post({ action: "commishPaid", code: code, id: id, paid: want }).then(function (r) {
+      if (r.badCode || r.locked) { try { localStorage.removeItem(KEY); } catch (x) {} code = ""; showLock(r.error); return; }
+      if (!r.ok) throw new Error(r.error);
+      t.paid = r.paid; toast((r.paid ? "Paid: " : "Not paid: ") + t.team);
+      render();
+    }).catch(function (err) {
+      box.checked = !want; box.disabled = false; label.classList.remove("saving");
+      toast((err && err.message) || "Couldn't save. Try again.");
+    });
+  });
+  document.querySelectorAll(".chip[data-f]").forEach(function (c) {
+    c.onclick = function () {
+      filter = c.getAttribute("data-f");
+      document.querySelectorAll(".chip[data-f]").forEach(function (x) { x.setAttribute("aria-pressed", x === c); });
+      render();
+    };
+  });
+  $("q").addEventListener("input", render);
+  $("sort").addEventListener("change", render);
+  $("refresh").onclick = function () { load(code); };
+  $("signout").onclick = function () { try { localStorage.removeItem(KEY); } catch (e) {} code = ""; teams = []; $("list").innerHTML = ""; $("code").value = ""; showLock(""); };
+  $("lockForm").addEventListener("submit", function (e) { e.preventDefault(); var c = $("code").value.trim(); if (c) load(c, true); });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden && code) load(code); });
+
+  var saved = ""; try { saved = localStorage.getItem(KEY) || ""; } catch (e) {}
+  if (saved) load(saved); else showLock("");
+})();
+</script>
+</body>
+</html>

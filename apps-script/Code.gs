@@ -132,6 +132,7 @@ function doPost(e) {
   if (d.action === 'late') { // read only: is this late-entry link good, who is blocked (Tom's note stays private)
     var li = lateInfo_(d.late); delete li.note; return json_(li);
   }
+  if (d.action === 'commish') return commishData_(d); // commissioner phone page (code-protected, read only)
 
   var lock = LockService.getScriptLock();
   try {
@@ -139,6 +140,7 @@ function doPost(e) {
 
     if (d.action === 'results') return saveResults_(d); // weekly prize money from the PGA Tour page
     if (d.action === 'schedule') return saveSchedule_(d); // season schedule from the PGA Tour page
+    if (d.action === 'commishPaid') return commishPaid_(d); // commissioner phone page: tick/untick Paid
 
     if (d.website) return json_({ ok: true }); // honeypot tripped: pretend success, store nothing
 
@@ -502,6 +504,7 @@ function onOpen() {
     .addSeparator()
     .addItem('Refresh the Commish tabs', 'refreshCommish')
     .addItem('Turn on new team alerts', 'turnOnTeamAlerts')
+    .addItem('Set the commissioner page code', 'setCommishCode')
     .addSeparator()
     .addItem('Email me the unpaid list', 'emailUnpaidList')
     .addItem('Turn on weekly unpaid list (Mondays)', 'turnOnWeeklyUnpaidList')
@@ -762,7 +765,7 @@ function sendTeamAlerts_() {
     changed.map(function (o) { return teamLines_(o, owners); }).join('\n\n'));
   parts.push('Totals: ' + list.length + ' teams from ' + Object.keys(owners).length + ' owners · ' + paidN + ' paid · ' +
     (list.length - paidN) + ' unpaid (' + money_((list.length - paidN) * ENTRY_FEE) + ' owed)');
-  parts.push('Commish Teams tab: ' + ss.getUrl() + (tab ? '#gid=' + tab.getSheetId() : '') +
+  parts.push('On your phone: ' + COMMISH_URL + '\nCommish Teams tab: ' + ss.getUrl() + (tab ? '#gid=' + tab.getSheetId() : '') +
     '\nChange how often these come in Settings B7 (Each, Hourly or Off).');
   MailApp.sendEmail({ to: Session.getEffectiveUser().getEmail(), name: 'Fantasy Golf Tour', subject: subject, body: parts.join('\n\n') });
   props.setProperty('ALERT_MARK', String(newest));
@@ -791,6 +794,78 @@ function turnOnTeamAlerts() {
   SpreadsheetApp.getUi().alert('New team alerts are on (Settings B7 is "' + set.getRange(ALERT_ROW, 2).getValue() + '").\n\n' +
     'Each = an email for every new team. Hourly = one summary email an hour, only when something is new or changed. ' +
     'Off = none. Teams already entered are not emailed: see the Commish Teams tab.');
+}
+
+// ---- Commissioner phone page (site/commish.html) -------------------------------------------------
+// The page is public but holds no data: it sends Tom's commissioner code (in the request body, never the URL) and
+// gets the teams back only if the code matches Script Property COMMISH_CODE (set from the FGT menu). After
+// COMMISH_MAX_FAILS wrong codes in 10 minutes, every try (even the right code) is refused for 10 minutes.
+
+var COMMISH_URL = 'https://fgt-mt.com/commish.html', COMMISH_MAX_FAILS = 10;
+
+function commishAuth_(code) {
+  var want = PropertiesService.getScriptProperties().getProperty('COMMISH_CODE');
+  if (!want) return { ok: false, notSetUp: true, error: 'No commissioner code is set. In the Sheet: FGT > Set the commissioner page code.' };
+  var cache = CacheService.getScriptCache(), fails = Number(cache.get('COMMISH_FAILS') || 0);
+  if (fails >= COMMISH_MAX_FAILS) return { ok: false, locked: true, error: 'Too many wrong codes. Try again in 10 minutes.' };
+  if (typeof code !== 'string' || code.trim() !== want) {
+    cache.put('COMMISH_FAILS', String(fails + 1), 600);
+    return { ok: false, badCode: true, error: 'That code is not right.' };
+  }
+  return null;
+}
+
+function golferList_(s) {
+  var out = [], re = /([^,(]+?)\s*\((\d)\)/g, m;
+  while ((m = re.exec(String(s || '')))) out.push({ n: m[1].trim(), p: Number(m[2]) });
+  return out;
+}
+
+function commishData_(d) {
+  var bad = commishAuth_(d.code);
+  if (bad) return json_(bad);
+  var E = entries_();
+  var teams = E.rows().map(E.obj).filter(function (o) { return o.team; }).map(function (o) {
+    return { id: String(o.id), team: String(o.team), owner: String(o.name), email: String(o.email), phone: String(o.phone),
+             paid: o.paid === true, points: Number(o.points) || 0, golfers: golferList_(o.golfers),
+             entered: o.time instanceof Date ? o.time.toISOString() : String(o.time || ''),
+             edited: o.edited instanceof Date ? o.edited.toISOString() : '', check: String(o.check || ''), late: String(o.late || '') };
+  });
+  return json_({ ok: true, fee: ENTRY_FEE, closed: entriesClosed_(), teams: teams });
+}
+
+function commishPaid_(d) {
+  var bad = commishAuth_(d.code);
+  if (bad) return json_(bad);
+  var E = entries_();
+  if (!E.c.paid || !E.c.id) return json_({ ok: false, error: 'The Entries tab needs Paid and Entry ID columns.' });
+  var ids = E.sh.getLastRow() < 2 ? [] : E.sh.getRange(2, E.c.id, E.sh.getLastRow() - 1, 1).getValues();
+  for (var i = 0; i < ids.length; i++) {
+    if (String(ids[i][0]) === String(d.id) && d.id) {
+      E.sh.getRange(i + 2, E.c.paid).setValue(d.paid === true);
+      try { refreshCommish_(); } catch (x) {}
+      return json_({ ok: true, id: String(d.id), paid: d.paid === true });
+    }
+  }
+  return json_({ ok: false, error: 'That team was not found (deleted from Entries?). Reload the page.' });
+}
+
+// Menu: set the code Tom types on the phone page. Blank = a random one. Changing it signs out every device.
+function setCommishCode() {
+  var ui = SpreadsheetApp.getUi();
+  var r = ui.prompt('Commissioner page code', 'Type a code of at least 8 characters for ' + COMMISH_URL +
+    ', or leave it blank for a random one. Changing it signs out every phone that remembered the old code.', ui.ButtonSet.OK_CANCEL);
+  if (r.getSelectedButton() !== ui.Button.OK) return;
+  var code = r.getResponseText().trim();
+  if (!code) {
+    var abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', b = Utilities.getUuid().replace(/-/g, '');
+    for (var i = 0; i < 12; i++) code += abc[parseInt(b.substr(i * 2, 2), 16) % abc.length] + (i === 3 || i === 7 ? '-' : '');
+  }
+  if (code.length < 8) { ui.alert('Too short: use at least 8 characters. Nothing was changed.'); return; }
+  PropertiesService.getScriptProperties().setProperty('COMMISH_CODE', code);
+  CacheService.getScriptCache().remove('COMMISH_FAILS');
+  ui.alert('Commissioner code saved:\n\n' + code + '\n\nOpen ' + COMMISH_URL + ' on your phone and type it once ' +
+    '(it can remember it on that phone). Keep it to yourself: it shows everyone\'s contact info.');
 }
 
 // ---- Backups (copies of the whole Sheet in a private Drive folder) --------------------------------
