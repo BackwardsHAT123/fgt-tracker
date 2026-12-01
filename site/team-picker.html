@@ -183,6 +183,9 @@
   .pay { background: var(--surface); border: 1px solid var(--hair); border-radius: var(--radius-md); padding: 14px var(--space-4); margin: 14px 0; }
   .pay h3 { margin: 0 0 6px; font-size: 18px; line-height: 24px; font-weight: 600; }
   .pay p { margin: 0 0 var(--space-3); }
+  .pay.held { border-color: var(--success); }
+  .pay.held h3 { color: var(--success); }
+  .pay.held p { margin: 0; }
   a.btn { display: inline-block; text-decoration: none; color: var(--on-accent); }
   /* Fonts (Tom picked pairing 2, Nov 2026): Barlow Condensed for headings and big numbers, Inter for everything else. */
   h1, h2, h3, .count, .sitebar .sb-home { font-family: var(--head); letter-spacing: 0; }
@@ -304,8 +307,13 @@
     <h2 id="thanksH">Team submitted</h2>
     <p id="thanksMsg">Thanks, <strong id="thanksName"></strong>. <strong id="thanksTeam"></strong> has been received.<span id="thanksPayNote"> Payment details are below.</span></p>
     <p class="sub" id="thanksLink">We emailed you a confirmation with a private link to change your team until entries close.</p>
+    <div class="pay held" id="heldBox" hidden>
+      <h3>Already paid</h3>
+      <p id="heldMsg">Your entry fee is covered by the winnings you left in the pot last year. Nothing to send.</p>
+    </div>
     <div class="pay" id="payBox" hidden>
-      <h3>Pay your $<span id="payFee">100</span> entry fee</h3>
+      <h3><span id="payWhat">Pay your</span> $<span id="payFee">100</span> <span id="payTail">entry fee</span></h3>
+      <p id="payHeld" hidden></p>
       <p>Send it by Venmo to <a id="payLink" href="#" target="_blank" rel="noopener noreferrer">@<span id="payHandle"></span></a>.
         Put your team name (<strong id="payMemo"></strong>) in the note so we can match it.</p>
       <a class="btn" id="payBtn" href="#" target="_blank" rel="noopener noreferrer">Open Venmo</a>
@@ -347,7 +355,7 @@
   // Edit mode: team-picker.html?edit=<code> (the private link in the confirmation email) loads that team,
   // and saving replaces it instead of adding a new entry.
   var editCode = (new URLSearchParams(location.search).get("edit") || "").trim().toLowerCase();
-  var editing = false, editPaid = false, loading = !!editCode;
+  var editing = false, editPaid = false, editOwe = null, editHeld = false, loading = !!editCode;
   // Late-entry link (?late=<code>, made by the commissioner after the deadline). Golfers who already played in a
   // finished event can't be picked (Tom's rule); the server sends that list and checks it again on submit.
   var lateCode = editCode ? "" : (new URLSearchParams(location.search).get("late") || "").trim().toLowerCase();
@@ -727,8 +735,8 @@
           return;
         }
         if (!res || !res.ok) throw new Error((res && res.error) || "The server rejected the entry.");
-        if (res.edited) editPaid = !!res.paid;
-        showThanks(body);
+        if (res.edited) { editPaid = !!res.paid; editOwe = res.owe; editHeld = !!res.credited; }
+        showThanks(body, res);
       })
       .catch(function (err) {
         submitting = false; render();
@@ -736,7 +744,14 @@
       });
   }
 
-  function showThanks(body) {
+  function teamsLeft(left, fee) {
+    var whole = Math.floor(left + 1e-9), extra = Math.round((left - whole) * fee), out = [];
+    if (whole) out.push(whole + " more team" + (whole === 1 ? "" : "s"));
+    if (extra) out.push("$" + extra + " toward " + (whole ? "another" : "one more team"));
+    return out.join(", plus ");
+  }
+
+  function showThanks(body, res) {
     $("entry").hidden = true;
     $("provisional").hidden = true;
     $("thanksName").textContent = body.name;
@@ -749,15 +764,29 @@
     } else if (lateCode) {
       $("thanksLink").textContent = "We emailed you a confirmation. Entries are closed, so this team is final.";
     }
-    $("thanksPayNote").hidden = editing && editPaid;
+    // Heldover winnings from last year (the Sheet's Credits tab) can cover all or part of the fee.
+    var fee = Number(C.ENTRY_FEE) || 100, cr = (res && res.credit) || null;
+    var paidNow = editing ? editPaid : !!(cr && cr.owe === 0);
+    var held = editing ? editHeld : !!cr;
+    var owe = editing ? (typeof editOwe === "number" ? editOwe : fee) : (cr ? cr.owe : fee);
+    $("thanksPayNote").hidden = paidNow;
     $("linksCard").hidden = true;
     $("editBanner").hidden = true;
-    if (C.VENMO_HANDLE && !(editing && editPaid)) {
+    if (paidNow && held) {
+      $("heldMsg").textContent = "Your entry fee is covered by the winnings you left in the pot last year. Nothing to send." +
+        (cr && cr.left > 0 ? " Your heldover winnings still cover " + teamsLeft(cr.left, fee) + "." : "");
+      $("heldBox").hidden = false;
+    }
+    if (C.VENMO_HANDLE && !paidNow && owe > 0) {
       var handle = String(C.VENMO_HANDLE).replace(/^@/, "");
-      var fee = Number(C.ENTRY_FEE) || 100;
       var url = "https://venmo.com/u/" + encodeURIComponent(handle) +
-        "?txn=pay&amount=" + fee + "&note=" + encodeURIComponent("FGT 2027 - " + body.teamName);
-      $("payFee").textContent = fee;
+        "?txn=pay&amount=" + owe + "&note=" + encodeURIComponent("FGT 2027 - " + body.teamName);
+      if (held && owe < fee) {
+        $("payWhat").textContent = "Pay the remaining"; $("payTail").textContent = "";
+        $("payHeld").textContent = "$" + (fee - owe) + " of your $" + fee + " entry fee is covered by the winnings you left in the pot last year.";
+        $("payHeld").hidden = false;
+      }
+      $("payFee").textContent = owe;
       $("payHandle").textContent = handle;
       $("payMemo").textContent = body.teamName;
       $("payLink").href = url; $("payBtn").href = url;
@@ -820,7 +849,7 @@
             'Follow the season on the <a href="dashboard.html">2027 Tracker</a>.', "bad");
           return;
         }
-        editing = true; editPaid = !!res.paid;
+        editing = true; editPaid = !!res.paid; editOwe = res.owe; editHeld = !!res.credited;
         field("name").value = en.name; field("teamName").value = en.teamName;
         field("phone").value = en.phone; field("email").value = en.email; field("address").value = en.address;
         selected.clear();

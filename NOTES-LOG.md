@@ -457,3 +457,8 @@ Dated history for FGT Tracker. Split off from the working notes on 2026-11-18. A
 - Tests (scratchpad, not in repo): `gs/commish.test.js` now 51 checks (no code set, wrong/missing code, lockout, Paid on/off, unknown id, after close, code never in the public feed); `jt/commish.page.test.js` 28 jsdom checks (lock screen, remember/sign out, unpaid-first sort, filters, search, fold-out roster, failed save reverts, HTML escaping, noindex). Previewed at 390px in light and dark (headless Chrome's minimum window is 500px, so preview phone width inside an iframe).
 
 - Tom pasted and redeployed Code.gs, set the commissioner code, and tested the phone page on his phone: works (Nov 30).
+
+## Nov 30, 2026: heldover winnings (Credits tab)
+
+- Some players left 2026 winnings in the pot for 2027 teams (7 owners; decimals like 3.7 = $70 toward a 4th team, owes $30). Private Credits tab (Tom pastes his list), matched by Email/Email 2 (one pair of owners shares a credit). New teams: full credit = Paid ticked + Credit note, thanks page "Already paid" box instead of Venmo, email "already paid" + credit left; partial = "owes $30", Venmo link and email ask for $30. Edits keep the state; an edit of any paid team now says "Entry fee: paid" instead of asking for Venmo. Menu "Apply heldover credits" back-fills teams entered before the tab existed. Commish tabs (new Credit column at the end), phone page (heldover/owes flag) and unpaid list use the real amount owed.
+- Tests (scratchpad): `gs/credits.test.js` 29 checks, `jt/picker.credit.test.js` 11 jsdom checks; commish tests still pass.

@@ -28,11 +28,11 @@ var EDIT_URL = 'https://fgt-mt.com/team-picker.html?edit=';
 var ENTRY_COLS = { time: 'Timestamp', name: 'Name', phone: 'Phone', email: 'Email', address: 'Address', team: 'Team Name',
   points: 'Points Used', count: '# Golfers', golfers: 'Golfers', key: 'Lineup Key', dup: 'Duplicate Of Row',
   version: 'Points Version', id: 'Entry ID', paid: 'Paid', code: 'Edit Code', edited: 'Last Edited', late: 'Late Entry',
-  check: 'Check Names' };
+  check: 'Check Names', credit: 'Credit' };
 // Columns that may be absent without stopping Set up tabs or Rebuild (added the first time they are needed).
 // Check Names: write-ins the player added past the page's "We can't find a golfer named ..." warning, so Tom can
 // look at the spelling; the cell and the row's Golfers cell are shaded yellow while it has names.
-var OPTIONAL_COLS = ['late', 'check'];
+var OPTIONAL_COLS = ['late', 'check', 'credit'];
 var CHECK_SHADE = '#fff2cc';
 
 // Late entries (after the deadline), by a one-time link Tom makes from the FGT menu: team-picker.html?late=<code>.
@@ -154,7 +154,8 @@ function doPost(e) {
     if (d.action === 'links') return sendLinks_(d); // "lost your link?" form
 
     var wantCheck = (d.golfers || []).some(function (g) { return g && g.unknown; });
-    var addKeys = [].concat(late ? ['late'] : [], wantCheck ? ['check'] : []);
+    var cred = d.action === 'edit' ? null : creditGroup_(clean_(d.email));
+    var addKeys = [].concat(late ? ['late'] : [], wantCheck ? ['check'] : [], cred ? ['credit'] : []);
     var E = entries_(addKeys.length ? addKeys : null);
     var editRow = 0;
     if (d.action === 'edit') {
@@ -220,11 +221,14 @@ function doPost(e) {
 
     var entryId = Utilities.getUuid().slice(0, 8), code = newCode_();
     vals.time = new Date(); vals.id = entryId; vals.paid = false; vals.code = code;
+    // Heldover winnings (Credits tab): this owner's nth team takes whatever credit is left after the earlier ones.
+    var credit = cred ? creditFor_(cred, rows.map(E.obj).filter(function (o) { return o.team && cred.has(o.email); }).length) : null;
+    if (credit) { vals.credit = credit.text; vals.paid = credit.owe === 0; }
     if (late) vals.late = late.after ? 'After ' + late.after + ' (those players blocked)' : 'During ' + late.during + ' (full credit)';
     E.sh.appendRow(E.toRow(vals));
     shadeCheck_(E, E.sh.getLastRow(), unknownNames);
     if (late) useLate_(d.late, entryId, team);
-    try { E.sh.getRange(E.sh.getLastRow(), E.c.paid).insertCheckboxes(); } catch (x) {}
+    try { E.sh.getRange(E.sh.getLastRow(), E.c.paid).insertCheckboxes().setValue(vals.paid); } catch (x) {}
 
     // The entry is already saved. A problem in the extra tabs must never lose it or fail the submit;
     // "FGT > Rebuild Lineups and Standings" repairs them from Entries.
@@ -234,7 +238,7 @@ function doPost(e) {
     } catch (x) {}
     // Confirmation email. Never fails the entry (Gmail limits personal accounts to about 100 emails a day).
     // A late team gets no edit link: entries are closed, so the link would not work.
-    try { sendConfirmation_(email, name, team, list, total, late ? null : code, false); } catch (x) {}
+    try { sendConfirmation_(email, name, team, list, total, late ? null : code, false, credit); } catch (x) {}
     if (late) {
       try {
         MailApp.sendEmail({ to: Session.getEffectiveUser().getEmail(), name: 'Fantasy Golf Tour', subject: 'FGT late entry: ' + team,
@@ -247,7 +251,7 @@ function doPost(e) {
     try { refreshCommish_(); } catch (x) {}
     // Settings B7 = Each: tell Tom right away, while the day's email allowance has room (else the hourly check does).
     try { if (alertMode_() === 'each' && MailApp.getRemainingDailyQuota() >= 25) sendTeamAlerts_(); } catch (x) {}
-    return json_({ ok: true, late: !!late });
+    return json_({ ok: true, late: !!late, credit: credit ? { covered: credit.covered, owe: credit.owe, left: credit.left } : null });
   } catch (err) {
     return json_({ ok: false, error: 'Server error. Please try again.' });
   } finally {
@@ -373,7 +377,7 @@ function loadEntry_(d) {
   var o = E.obj(E.sh.getRange(row, 1, 1, E.c.width).getValues()[0]);
   var plain = function (v) { return String(v == null ? '' : v).replace(/^'/, ''); };
   return json_({
-    ok: true, closed: entriesClosed_(), paid: o.paid === true,
+    ok: true, closed: entriesClosed_(), paid: o.paid === true, owe: oweFor_(o), credited: !!o.credit,
     entry: { name: plain(o.name), phone: plain(o.phone), email: plain(o.email), address: plain(o.address), teamName: plain(o.team),
              golfers: golfersFromList_(o.golfers), unknown: String(o.check || '').split(', ').filter(Boolean) }
   });
@@ -398,7 +402,8 @@ function saveEdit_(E, row, vals, golfers) {
     replaceLineup_(entryId, vals.team, golfers);
     updateStanding_(entryId, vals.team, vals.name, vals.points, golfers.length);
   } catch (x) {}
-  try { sendConfirmation_(vals.email, vals.name, vals.team, vals.golfers, vals.points, code, true); } catch (x) {}
+  var owe = oweFor_(old);
+  try { sendConfirmation_(vals.email, vals.name, vals.team, vals.golfers, vals.points, code, true, { paid: old.paid === true, owe: owe, text: String(old.credit || '') }); } catch (x) {}
   try { refreshCommish_(); } catch (x) {}
   // If the email address changed, tell the old address too, so a forwarded link can't quietly take a team.
   var oldEmail = String(old.email).trim();
@@ -410,7 +415,7 @@ function saveEdit_(E, row, vals, golfers) {
           'If that was not you, write to ' + CONTACT + ' right away.\n\nFantasy Golf Tour' });
     } catch (x) {}
   }
-  return json_({ ok: true, edited: true, paid: old.paid === true });
+  return json_({ ok: true, edited: true, paid: old.paid === true, owe: owe, credited: !!old.credit });
 }
 
 function replaceLineup_(entryId, team, golfers) {
@@ -505,6 +510,7 @@ function onOpen() {
     .addItem('Refresh the Commish tabs', 'refreshCommish')
     .addItem('Turn on new team alerts', 'turnOnTeamAlerts')
     .addItem('Set the commissioner page code', 'setCommishCode')
+    .addItem('Apply heldover credits (Credits tab)', 'applyCredits')
     .addSeparator()
     .addItem('Email me the unpaid list', 'emailUnpaidList')
     .addItem('Turn on weekly unpaid list (Mondays)', 'turnOnWeeklyUnpaidList')
@@ -534,7 +540,7 @@ function tab_(name) {
 }
 
 // Safe to run any time: creates missing tabs, adds the Entry ID header, fills the Golfers tab.
-function sendConfirmation_(email, name, team, list, total, code, edited) {
+function sendConfirmation_(email, name, team, list, total, code, edited, credit) {
   var first = String(name).split(' ')[0];
   var body = [
     'Hi ' + first + ',',
@@ -546,7 +552,7 @@ function sendConfirmation_(email, name, team, list, total, code, edited) {
     'Golfers: ' + list,
     'Points used: ' + total + ' of ' + BUDGET,
     '',
-    'Entry fee: $' + ENTRY_FEE + ' by Venmo to @' + VENMO_HANDLE + ' (please put your team name in the note).',
+    feeLine_(credit),
     '',
     code ? 'Want to change it? Use your private link until entries close (then the team is final):\n' + editLink_(code) +
       '\nKeep this link to yourself: anyone with it can change your team.'
@@ -567,6 +573,119 @@ function sendTestConfirmation() {
   sendConfirmation_(me, 'Test Player', 'Test Team (not a real entry)', 'Scottie Scheffler (6), Chad Ramey (3)', 9,
     '00000000000000000000000000000000', false);
   SpreadsheetApp.getUi().alert('Test email sent to ' + me + '.');
+}
+
+// ---- Heldover winnings (Tom, Nov 30 2026) ------------------------------------------------------------
+// Some players left 2026 winnings in the pot to pay for 2027 teams. Tom lists them on the private "Credits" tab:
+// Owner, # Teams Heldover (decimals allowed: 3.7 = three teams plus $70 toward a fourth), Email, Email 2, Notes.
+// Columns are found by header text (any header with "heldover", any with "email"), so his own sheet pastes in as is.
+// A team entered with one of those emails takes the credit left after that group's earlier teams, in entry order:
+// fully covered = Paid ticked and Entries "Credit" says so; partly covered = "owes $30", Paid left blank.
+// The confirmation page and email say "already paid" (or the amount still owed) instead of the full Venmo request.
+var CREDITS_TAB = 'Credits', CREDITS_HEAD = ['Owner', '# Teams Heldover', 'Email', 'Email 2', 'Notes'];
+
+function creditsTab_(make) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName(CREDITS_TAB);
+  if (!sh && make) {
+    sh = ss.insertSheet(CREDITS_TAB);
+    sh.getRange(1, 1, 1, CREDITS_HEAD.length).setValues([CREDITS_HEAD]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+// Every group on the Credits tab: { owner, credit, emails, has(email) }.
+function creditGroups_() {
+  var sh = creditsTab_(false);
+  if (!sh || sh.getLastRow() < 2) return [];
+  var v = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getValues();
+  var head = v[0].map(function (h) { return String(h).trim().toLowerCase(); });
+  var cc = head.findIndex(function (h) { return /heldover|credit/.test(h); }), oc = head.findIndex(function (h) { return /owner|name/.test(h); });
+  var ec = head.map(function (h, i) { return /e-?mail/.test(h) ? i : -1; }).filter(function (i) { return i >= 0; });
+  if (cc < 0 || !ec.length) return [];
+  return v.slice(1).map(function (r) {
+    var emails = ec.map(function (i) { return String(r[i]).trim().toLowerCase(); }).filter(function (e) { return e.indexOf('@') > 0; });
+    var g = { owner: oc >= 0 ? String(r[oc]).trim() : emails[0], credit: Number(r[cc]) || 0, emails: emails };
+    g.has = function (e) { return emails.indexOf(String(e).trim().toLowerCase()) >= 0; };
+    return g;
+  }).filter(function (g) { return g.credit > 0 && g.emails.length; });
+}
+
+function creditGroup_(email) {
+  try { return creditGroups_().filter(function (g) { return g.has(email); })[0] || null; } catch (x) { return null; }
+}
+
+// The credit for a group's team number n (0 = its first team). null = no credit left.
+function creditFor_(g, n) {
+  var left = Math.round((g.credit - n) * 100) / 100;
+  if (left <= 0) return null;
+  var covered = Math.round(Math.min(1, left) * ENTRY_FEE), owe = ENTRY_FEE - covered;
+  return { covered: covered, owe: owe, left: Math.max(0, Math.round((left - 1) * 100) / 100),
+           text: owe ? 'Heldover winnings: $' + covered + ' covered, owes $' + owe : 'Paid from heldover winnings' };
+}
+
+// What a team still owes: 0 once Paid is ticked, the amount in its Credit note if partly covered, else the full fee.
+function oweFor_(o) {
+  if (o.paid === true) return 0;
+  var m = /owes \$(\d+)/.exec(String(o.credit || ''));
+  return m ? Number(m[1]) : ENTRY_FEE;
+}
+
+function teamsLeft_(left) {
+  var whole = Math.floor(left + 1e-9), extra = Math.round((left - whole) * ENTRY_FEE), out = [];
+  if (whole) out.push(whole + ' more team' + (whole === 1 ? '' : 's'));
+  if (extra) out.push('$' + extra + ' toward ' + (whole ? 'another' : 'one more team'));
+  return out.join(', plus ');
+}
+
+// The entry-fee line of the confirmation email. credit: from creditFor_ (new team) or {paid, owe, text} (an edit).
+function feeLine_(c) {
+  var venmo = ' by Venmo to @' + VENMO_HANDLE + ' (please put your team name in the note).';
+  if (!c) return 'Entry fee: $' + ENTRY_FEE + venmo;
+  var held = c.covered > 0 || /heldover/i.test(c.text || '');
+  if (c.paid === true || c.owe === 0) {
+    var line = held ? 'Entry fee: already paid from the winnings you left in the pot last year. Nothing to send.'
+                    : 'Entry fee: paid. Thanks!';
+    if (c.left > 0) line += '\nYour heldover winnings still cover ' + teamsLeft_(c.left) + '.';
+    return line;
+  }
+  if (held && c.owe < ENTRY_FEE) {
+    return 'Entry fee: $' + (ENTRY_FEE - c.owe) + ' of it is covered by the winnings you left in the pot last year. ' +
+      'Please send the remaining $' + c.owe + venmo;
+  }
+  return 'Entry fee: $' + ENTRY_FEE + venmo;
+}
+
+// Menu: applies the Credits tab to teams already entered (in entry order), for teams that came in before Tom filled
+// it in. Never changes a team that already has a Credit note, and never unticks Paid. Reports what it did.
+function applyCredits() {
+  var ui = SpreadsheetApp.getUi();
+  if (!creditsTab_(false)) {
+    creditsTab_(true);
+    ui.alert('Made a "Credits" tab. Paste your heldover list into it (Owner, # Teams Heldover, Email, Email 2, Notes), ' +
+      'then run this again to credit teams already entered. New teams are credited as they come in.');
+    return;
+  }
+  var groups = creditGroups_();
+  if (!groups.length) { ui.alert('The Credits tab has no rows with a heldover number and an email yet.'); return; }
+  var E = entries_(['credit']), rows = E.rows(), done = [], summary = [];
+  groups.forEach(function (g) {
+    var n = 0;
+    rows.forEach(function (r, i) {
+      var o = E.obj(r);
+      if (!o.team || !g.has(o.email)) return;
+      var c = creditFor_(g, n++);
+      if (!c || o.credit) return;
+      E.sh.getRange(i + 2, E.c.credit).setValue(c.text);
+      if (!c.owe) E.sh.getRange(i + 2, E.c.paid).setValue(true);
+      done.push(o.team + ' (' + g.owner + '): ' + c.text + (o.paid === true ? '  [Paid was already ticked: check they did not also Venmo]' : ''));
+    });
+    summary.push(g.owner + ': ' + n + ' team' + (n === 1 ? '' : 's') + ' entered of ' + g.credit + ' heldover');
+  });
+  try { refreshCommish_(); } catch (x) {}
+  ui.alert((done.length ? 'Credited ' + done.length + ' team' + (done.length === 1 ? '' : 's') + ':\n' + done.join('\n')
+                        : 'No teams needed crediting.') + '\n\n' + summary.join('\n') +
+    '\n\nTeams entered before this got the normal Venmo request in their confirmation email; you may want to tell them they are covered.');
 }
 
 // ---- Unpaid list (private: emailed only to the script owner) --------------------------------------
@@ -593,14 +712,14 @@ function emailUnpaidList(opts) {
   var lines = unpaid.map(function (o, i) {
     var when = o.time instanceof Date ? Utilities.formatDate(o.time, tz, 'MMM d') : '';
     return (i + 1) + '. ' + o.team + ' - ' + o.name + ' - ' + o.phone + ' - ' + o.email + (when ? ' (entered ' + when + ')' : '') +
-      (o.dup ? ' [marked duplicate of row ' + o.dup + ']' : '');
+      (o.dup ? ' [marked duplicate of row ' + o.dup + ']' : '') + (o.credit ? ' [' + o.credit + ']' : '');
   });
   if (opts.skipIfNone && !unpaid.length) return;
   var me = Session.getEffectiveUser().getEmail();
   var subject = 'FGT unpaid entries: ' + unpaid.length + ' of ' + entered.length;
   var body = unpaid.length
-    ? ['Teams whose Paid box is not ticked (' + unpaid.length + ' of ' + entered.length + ' entries, $' +
-        (unpaid.length * ENTRY_FEE).toLocaleString() + ' outstanding):', '', lines.join('\n'), '',
+    ? ['Teams whose Paid box is not ticked (' + unpaid.length + ' of ' + entered.length + ' entries, ' +
+        money_(unpaid.reduce(function (s, o) { return s + oweFor_(o); }, 0)) + ' outstanding):', '', lines.join('\n'), '',
        'Team - name - phone - email. Tick the Paid box in the Entries tab as Venmo payments come in.'].join('\n')
     : 'Everyone has paid: all ' + entered.length + ' entries have the Paid box ticked.';
   MailApp.sendEmail({ to: me, subject: subject, body: body, name: 'Fantasy Golf Tour' });
@@ -616,7 +735,7 @@ function emailUnpaidList(opts) {
 
 var COMMISH_TEAMS = 'Commish Teams', COMMISH_OWNERS = 'Commish Owners';
 var TEAM_HEAD = ['Entered', 'Team Name', 'Owner', 'Phone', 'Email', 'Paid', 'Points', '# Golfers', 'Lineup',
-                 'Check Names', 'Late Entry', 'Last Edited', 'Entry ID'];
+                 'Check Names', 'Late Entry', 'Last Edited', 'Entry ID', 'Credit'];
 var OWNER_HEAD = ['Owner', 'Email', 'Phone', 'Address', 'Teams', 'Paid', 'Owed', 'Team Names', 'First Entered'];
 // Settings B7: New team alerts. "Each" = an email the moment a team comes in (plus the hourly check for changed
 // teams), "Hourly" = one summary email per hour with anything new or changed, "Off" = none. Each uses two emails
@@ -652,6 +771,7 @@ function refreshCommish_() {
   if (E.missing.length) return;
   var list = E.rows().map(E.obj).filter(function (o) { return o.team; });
   var paidN = list.filter(function (o) { return o.paid === true; }).length, unpaidN = list.length - paidN;
+  var owed = list.reduce(function (s, o) { return s + oweFor_(o); }, 0);
   var owners = {}, order = [];
   list.forEach(function (o) {
     var k = ownerKey_(o);
@@ -660,14 +780,14 @@ function refreshCommish_() {
   });
   var tz = Session.getScriptTimeZone(), now = Utilities.formatDate(new Date(), tz, 'MMM d, h:mm a');
   var totals = list.length + ' teams from ' + order.length + ' owners · ' + paidN + ' paid (' + money_(paidN * ENTRY_FEE) +
-    ') · ' + unpaidN + ' unpaid (' + money_(unpaidN * ENTRY_FEE) + ' owed) · updated ' + now;
+    ') · ' + unpaidN + ' unpaid (' + money_(owed) + ' owed) · updated ' + now;
 
   // Teams, newest first. Phone kept as text; Paid as checkboxes; Check Names shaded like on Entries.
   var teams = list.map(function (o, i) { o._i = i; return o; })
     .sort(function (a, b) { return ms_(b.time) - ms_(a.time) || b._i - a._i; }); // ties: lower row = newer
   var tRows = teams.map(function (o) {
     return [o.time, o.team, o.name, String(o.phone), o.email, o.paid === true, o.points, o.count, o.golfers,
-            o.check || '', o.late || '', o.edited || '', o.id];
+            o.check || '', o.late || '', o.edited || '', o.id, o.credit || ''];
   });
   writeCommish_(commishTab_(COMMISH_TEAMS), TEAM_HEAD, tRows,
     totals + '   (A copy of Entries: tick Paid here or on Entries. Other changes go on Entries.)',
@@ -680,10 +800,11 @@ function refreshCommish_() {
       sh.getRange(3, 9, n, 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
     });
 
-  // Owners, A-Z by name. Latest entry's phone and address; Owed = unpaid teams x entry fee.
+  // Owners, A-Z by name. Latest entry's phone and address; Owed = what their unpaid teams owe (heldover credit counted).
   var oRows = order.map(function (k) {
     var t = owners[k].teams, last = t[t.length - 1], paid = t.filter(function (o) { return o.paid === true; }).length;
-    return [last.name, last.email, String(last.phone), last.address || '', t.length, paid, (t.length - paid) * ENTRY_FEE,
+    return [last.name, last.email, String(last.phone), last.address || '', t.length, paid,
+            t.reduce(function (s, o) { return s + oweFor_(o); }, 0),
             t.map(function (o) { return o.team; }).join(', '), owners[k].first.time];
   }).sort(function (a, b) { return String(a[0]).localeCompare(String(b[0])); });
   writeCommish_(commishTab_(COMMISH_OWNERS), OWNER_HEAD, oRows, totals, function (sh, n) {
@@ -733,7 +854,7 @@ function teamLines_(o, owners) {
   return [o.team + ' - ' + o.name + (when ? ' (' + when + ')' : ''),
     '   ' + o.phone + ' · ' + o.email,
     '   ' + o.points + ' points, ' + o.count + ' golfers: ' + o.golfers,
-    '   Paid: ' + (o.paid === true ? 'yes' : 'not yet') + (o.check ? ' · CHECK NAMES: ' + o.check : '') + (o.late ? ' · Late: ' + o.late : '') +
+    '   Paid: ' + (o.paid === true ? 'yes' : 'not yet') + (o.credit ? ' (' + o.credit + ')' : '') + (o.check ? ' · CHECK NAMES: ' + o.check : '') + (o.late ? ' · Late: ' + o.late : '') +
       (others.length ? ' · Also owns: ' + others.join(', ') : '')].join('\n');
 }
 
@@ -764,7 +885,7 @@ function sendTeamAlerts_() {
   if (changed.length) parts.push('CHANGED BY THE PLAYER (' + changed.length + ')\n\n' +
     changed.map(function (o) { return teamLines_(o, owners); }).join('\n\n'));
   parts.push('Totals: ' + list.length + ' teams from ' + Object.keys(owners).length + ' owners · ' + paidN + ' paid · ' +
-    (list.length - paidN) + ' unpaid (' + money_((list.length - paidN) * ENTRY_FEE) + ' owed)');
+    (list.length - paidN) + ' unpaid (' + money_(list.reduce(function (s, o) { return s + oweFor_(o); }, 0)) + ' owed)');
   parts.push('On your phone: ' + COMMISH_URL + '\nCommish Teams tab: ' + ss.getUrl() + (tab ? '#gid=' + tab.getSheetId() : '') +
     '\nChange how often these come in Settings B7 (Each, Hourly or Off).');
   MailApp.sendEmail({ to: Session.getEffectiveUser().getEmail(), name: 'Fantasy Golf Tour', subject: subject, body: parts.join('\n\n') });
@@ -829,7 +950,8 @@ function commishData_(d) {
     return { id: String(o.id), team: String(o.team), owner: String(o.name), email: String(o.email), phone: String(o.phone),
              paid: o.paid === true, points: Number(o.points) || 0, golfers: golferList_(o.golfers),
              entered: o.time instanceof Date ? o.time.toISOString() : String(o.time || ''),
-             edited: o.edited instanceof Date ? o.edited.toISOString() : '', check: String(o.check || ''), late: String(o.late || '') };
+             edited: o.edited instanceof Date ? o.edited.toISOString() : '', check: String(o.check || ''), late: String(o.late || ''),
+             credit: String(o.credit || ''), owe: oweFor_(o) };
   });
   return json_({ ok: true, fee: ENTRY_FEE, closed: entriesClosed_(), teams: teams });
 }
@@ -1304,7 +1426,7 @@ function turnOnTimer() {
 function setupSheets() {
   // Finds the Entries columns by header (adding any that are missing at the right end). Headers are never
   // rewritten by position, so Tom's own column order is kept.
-  var E = entries_(['code', 'edited', 'late', 'check']), n = E.sh.getLastRow() - 1;
+  var E = entries_(['code', 'edited', 'late', 'check', 'credit']), n = E.sh.getLastRow() - 1;
   if (E.missing.length) {
     var m = 'Stopped: the Entries tab has no column headed ' + E.missing.map(function (h) { return '"' + h + '"'; }).join(', ') +
       '. Type that header above the right column (exact name), then run Set up tabs again. Nothing was changed.';
@@ -1349,6 +1471,7 @@ function setupSheets() {
   }
   if (set.getRange(ALERT_ROW, 1).getValue() !== ALERT_LABEL) set.getRange(ALERT_ROW, 1).setValue(ALERT_LABEL);
   if (!set.getRange(ALERT_ROW, 2).getValue()) set.getRange(ALERT_ROW, 2).setValue('Hourly');
+  creditsTab_(true);
   refreshGolfers();
   rebuildLineupsAndStandings();
   refreshCommish_();
