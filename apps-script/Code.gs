@@ -36,7 +36,10 @@ var OPTIONAL_COLS = ['late', 'check', 'credit', 'method'];
 var CHECK_SHADE = '#fff2cc';
 // Payment Method (Tom, Dec 1 2026): how each team paid. A dropdown on Entries and Commish Teams and on the phone page;
 // other text is allowed too. Teams fully covered by heldover winnings get "Heldover" automatically.
-var PAY_METHODS = ['Venmo', 'Cash', 'Check', 'PayPal', 'Heldover', 'Other'];
+// "Commish" = a free team: the two co-commissioners get 2 free teams each for running the league (Tom, Dec 1 2026).
+// Pick it like any method (it ticks Paid); those teams owe nothing and add $0 to the money-collected totals.
+var PAY_METHODS = ['Venmo', 'Cash', 'Check', 'PayPal', 'Heldover', 'Commish', 'Other'];
+function isCommishTeam_(o) { return o.paid === true && String(o.method || '').trim().toLowerCase() === 'commish'; }
 function payMethodRule_() {
   return SpreadsheetApp.newDataValidation().requireValueInList(PAY_METHODS, true).setAllowInvalid(true).build();
 }
@@ -790,7 +793,9 @@ function refreshCommish_() {
     owners[k].teams.push(o);
   });
   var tz = Session.getScriptTimeZone(), now = Utilities.formatDate(new Date(), tz, 'MMM d, h:mm a');
-  var totals = list.length + ' teams from ' + order.length + ' owners · ' + paidN + ' paid (' + money_(paidN * ENTRY_FEE) +
+  var freeN = list.filter(isCommishTeam_).length;
+  var totals = list.length + ' teams from ' + order.length + ' owners · ' + paidN + ' paid (' + money_((paidN - freeN) * ENTRY_FEE) +
+    (freeN ? '; ' + freeN + ' free Commish team' + (freeN === 1 ? '' : 's') : '') +
     ') · ' + unpaidN + ' unpaid (' + money_(owed) + ' owed) · updated ' + now;
 
   // Teams, newest first. Phone kept as text; Paid as checkboxes; Check Names shaded like on Entries.
