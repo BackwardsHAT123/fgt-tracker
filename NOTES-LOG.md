@@ -478,3 +478,6 @@ Dated history for FGT Tracker. Split off from the working notes on 2026-11-18. A
 - Tom: paste Code.gs + redeploy. The tab appears on the next Commish refresh (open the Sheet or FGT > Refresh the Commish tabs).
 - Dec 1: Tom pasted Code.gs and redeployed with the winner summary. First real check comes with the first 2027 results (January).
 - Dec 1: commish.html team list now opens sorted Newest first (Tom); other sorts still in the menu.
+
+## 2026-12-02 Commish page: Most picked view
+- Third view chip "Most picked" on `site/commish.html`: every golfer on any team, most picks first (ties share a rank, then higher point value, then name), count + % of teams + bar, point-colour dot, golfer search, tap a golfer to list the teams that took him. Built in the page from the `commish` feed's rosters (no Code.gs change). Names matched ignoring accents/punctuation. View choice remembered in `fgt-commish-view`.
