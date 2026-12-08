@@ -78,6 +78,8 @@
   .links .row input { flex: 1 1 240px; }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   .grid .full { grid-column: 1 / -1; }
+  .co { display: grid; grid-template-columns: 1fr 1fr auto; gap: var(--space-2) 14px; align-items: end; margin-bottom: var(--space-2); }
+  @media (max-width: 600px) { .co { grid-template-columns: 1fr; } .co .btn { justify-self: start; } }
   .contact { padding: 12px var(--space-4) 10px; }
   .contact h2 { margin-bottom: var(--space-2); }
   .contact .grid { gap: var(--space-2) 14px; }
@@ -247,6 +249,11 @@
             <label for="email">Email</label>
             <input id="email" type="email" autocomplete="email" required>
             <div class="err" data-for="email"></div>
+          </div>
+          <div class="full" id="coBox" hidden>
+            <div id="coRows"></div>
+            <button type="button" class="btn ghost sm" id="coAdd">+ Add a co-owner</button>
+            <div class="err" id="coErr"></div>
           </div>
           <div class="full">
             <label for="address">Address <span class="opt">(optional)</span></label>
@@ -652,11 +659,54 @@
     setErr("phone", pOk ? "" : "Enter a valid phone number."); if (!pOk) ok = false;
     var eOk = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
     setErr("email", eOk ? "" : "Enter a valid email address."); if (!eOk) ok = false;
+    if (coOn && !validCo()) ok = false;
     return ok;
   }
   ["name", "teamName", "phone", "email"].forEach(function (id) {
     field(id).addEventListener("input", function () { if (field(id).classList.contains("invalid")) setErr(id, ""); });
   });
+
+  // ---- co-owners (optional, up to 4) ----
+  // Shown only once the deployed script says it can save them, so none are ever typed and silently lost.
+  var coOn = false, coSeq = 0, CO_MAX = 4;
+  function coRows() { return Array.from($("coRows").children); }
+  function coState() { $("coAdd").hidden = coRows().length >= CO_MAX; }
+  function addCo(p) {
+    var n = ++coSeq, row = document.createElement("div");
+    row.className = "co";
+    row.innerHTML = '<div><label for="coName' + n + '">Co-owner name</label><input id="coName' + n + '" type="text" maxlength="60" data-co="name"></div>' +
+      '<div><label for="coEmail' + n + '">Co-owner email</label><input id="coEmail' + n + '" type="email" maxlength="100" data-co="email"></div>' +
+      '<button type="button" class="btn ghost sm">Remove</button>';
+    row.querySelector('[data-co="name"]').value = (p && p.name) || "";
+    row.querySelector('[data-co="email"]').value = (p && p.email) || "";
+    row.querySelector("button").addEventListener("click", function () { row.remove(); $("coErr").textContent = ""; coState(); });
+    row.addEventListener("input", function (e) { e.target.classList.remove("invalid"); $("coErr").textContent = ""; });
+    $("coRows").append(row); coState();
+    return row;
+  }
+  function coList() {
+    return coRows().map(function (r) {
+      return { name: r.querySelector('[data-co="name"]').value.trim(), email: r.querySelector('[data-co="email"]').value.trim() };
+    }).filter(function (p) { return p.name || p.email; });
+  }
+  function validCo() {
+    var ok = true;
+    coRows().forEach(function (r) {
+      var n = r.querySelector('[data-co="name"]'), e = r.querySelector('[data-co="email"]');
+      var blank = !n.value.trim() && !e.value.trim();
+      var nBad = !blank && !n.value.trim(), eBad = !blank && !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,}$/.test(e.value.trim());
+      n.classList.toggle("invalid", nBad); e.classList.toggle("invalid", eBad);
+      if (nBad || eBad) ok = false;
+    });
+    $("coErr").textContent = ok ? "" : "Each co-owner needs a name and a valid email.";
+    return ok;
+  }
+  $("coAdd").addEventListener("click", function () { addCo().querySelector("input").focus(); });
+  if (C.SCRIPT_URL) {
+    fetch(C.SCRIPT_URL).then(function (r) { return r.json(); }).then(function (r) {
+      if (r && r.coOwners) { coOn = true; $("coBox").hidden = false; }
+    }).catch(function () {});
+  }
 
   // ---- submit flow ----
   $("form").addEventListener("submit", function (e) {
@@ -692,6 +742,7 @@
       phone: field("phone").value.trim(),
       email: field("email").value.trim(),
       address: field("address").value.trim(),
+      coOwners: coOn ? coList() : undefined,
       teamName: field("teamName").value.trim(),
       website: field("website").value,           // honeypot, must stay empty
       totalPoints: total(),
@@ -852,6 +903,7 @@
         editing = true; editPaid = !!res.paid; editOwe = res.owe; editHeld = !!res.credited;
         field("name").value = en.name; field("teamName").value = en.teamName;
         field("phone").value = en.phone; field("email").value = en.email; field("address").value = en.address;
+        $("coRows").innerHTML = ""; (en.coOwners || []).forEach(addCo); coState();
         selected.clear();
         (en.unknown || []).forEach(function (n) { unknownNames.add(n.toLowerCase()); });
         (en.golfers || []).forEach(function (g) {

@@ -481,3 +481,7 @@ Dated history for FGT Tracker. Split off from the working notes on 2026-11-18. A
 
 ## 2026-12-02 Commish page: Most picked view
 - Third view chip "Most picked" on `site/commish.html`: every golfer on any team, most picks first (ties share a rank, then higher point value, then name), count + % of teams + bar, point-colour dot, golfer search, tap a golfer to list the teams that took him. Built in the page from the `commish` feed's rosters (no Code.gs change). Names matched ignoring accents/punctuation. View choice remembered in `fgt-commish-view`.
+
+## 2026-12-08 Co-owners
+- Tom: at least one team has two or more people. Added co-owner name + email (up to 4) on the picker, stored in Entries; team emails, edit link, "Already entered?", heldover credit, Commish tabs/phone page, winners, unpaid list, alerts and beehiiv CSV include them. Tested with a stubbed sheet in node, not yet on the live Sheet.
+- Waiting on Tom: paste Code.gs, redeploy, run Set up tabs. Then check the boxes appear on his phone.

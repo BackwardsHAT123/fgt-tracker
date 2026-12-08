@@ -363,7 +363,7 @@
     var list = teams.filter(function (t) {
       if (filter === "paid" && !t.paid) return false;
       if (filter === "unpaid" && t.paid) return false;
-      return !q || fold(t.owner).indexOf(q) >= 0 || fold(t.email).indexOf(q) >= 0 || fold(t.team).indexOf(q) >= 0 || fold(t.method).indexOf(q) >= 0;
+      return !q || fold(t.owner).indexOf(q) >= 0 || fold(t.email).indexOf(q) >= 0 || fold((t.coNames || []).concat(t.coEmails || []).join(" ")).indexOf(q) >= 0 || fold(t.team).indexOf(q) >= 0 || fold(t.method).indexOf(q) >= 0;
     });
     sorted(list);
     $("count").textContent = list.length === teams.length ? list.length + " teams" : list.length + " of " + teams.length + " teams";
@@ -385,15 +385,15 @@
       '<div class="row"><label class="paid"><input type="checkbox" data-paid="' + esc(t.id) + '"' + (t.paid ? ' checked' : '') +
       ' aria-label="Paid: ' + esc(t.team) + '">Paid' + (t.paid && t.method ? '<span class="how">' + esc(t.method) + '</span>' : '') + '</label>' +
       '<button class="open" type="button" data-open="' + esc(t.id) + '" aria-expanded="' + isOpen + '">' +
-      '<span class="owner">' + esc(t.owner) + (t.check ? '<span class="flag">check names</span>' : '') + (t.late ? '<span class="flag">late</span>' : '') +
+      '<span class="owner">' + esc([t.owner].concat(t.coNames || []).join(" & ")) + (t.check ? '<span class="flag">check names</span>' : '') + (t.late ? '<span class="flag">late</span>' : '') +
         (t.credit ? '<span class="flag">' + (oweOf(t) ? 'owes ' + money(oweOf(t)) : 'heldover') + '</span>' : '') + '</span>' +
-      '<span class="tname">' + esc(t.team) + '</span><span class="email">' + esc(t.email) + '</span><span class="chev">›</span></button></div>' +
+      '<span class="tname">' + esc(t.team) + '</span><span class="email">' + esc([t.email].concat(t.coEmails || []).join(", ")) + '</span><span class="chev">›</span></button></div>' +
       '<div class="roster"' + (isOpen ? '' : ' hidden') + '>' + pick + '<ol>' + roster + '</ol><div class="meta">' +
       '<span>' + t.points + ' points · ' + t.golfers.length + ' golfers</span>' +
       (t.check ? '<span class="warn">Check spelling: ' + esc(t.check) + '</span>' : '') +
       (t.late ? '<span>Late entry: ' + esc(t.late) + '</span>' : '') +
       (t.credit ? '<span>' + esc(t.credit) + '</span>' : '') +
-      '<span><a href="mailto:' + esc(t.email) + '">Email</a> · <a href="tel:' + esc(String(t.phone).replace(/[^\d+]/g, '')) + '">' + esc(t.phone) + '</a></span>' +
+      '<span><a href="mailto:' + esc([t.email].concat(t.coEmails || []).join(",")) + '">' + (t.coEmails && t.coEmails.length ? 'Email all' : 'Email') + '</a> · <a href="tel:' + esc(String(t.phone).replace(/[^\d+]/g, '')) + '">' + esc(t.phone) + '</a></span>' +
       '<span>Entered ' + esc(when(t.entered)) + (t.edited ? ' · changed ' + esc(when(t.edited)) : '') + '</span></div></div></div>';
   }
 

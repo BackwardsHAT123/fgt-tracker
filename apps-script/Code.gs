@@ -28,11 +28,37 @@ var EDIT_URL = 'https://fgt-mt.com/team-picker.html?edit=';
 var ENTRY_COLS = { time: 'Timestamp', name: 'Name', phone: 'Phone', email: 'Email', address: 'Address', team: 'Team Name',
   points: 'Points Used', count: '# Golfers', golfers: 'Golfers', key: 'Lineup Key', dup: 'Duplicate Of Row',
   version: 'Points Version', id: 'Entry ID', paid: 'Paid', code: 'Edit Code', edited: 'Last Edited', late: 'Late Entry',
-  check: 'Check Names', credit: 'Credit', method: 'Payment Method' };
+  check: 'Check Names', credit: 'Credit', method: 'Payment Method', coNames: 'Co-Owner Names', coEmails: 'Co-Owner Emails' };
 // Columns that may be absent without stopping Set up tabs or Rebuild (added the first time they are needed).
 // Check Names: write-ins the player added past the page's "We can't find a golfer named ..." warning, so Tom can
 // look at the spelling; the cell and the row's Golfers cell are shaded yellow while it has names.
-var OPTIONAL_COLS = ['late', 'check', 'credit', 'method'];
+var OPTIONAL_COLS = ['late', 'check', 'credit', 'method', 'coNames', 'coEmails'];
+
+// Co-owners (Tom, Dec 8 2026): up to MAX_CO extra people on a team, kept as two comma-separated Entries cells.
+// The first (main) email stays the owner for grouping and fees. Co-owners get the team emails and edit link, can ask
+// for the link themselves, and count for heldover credit. Private like all contact info.
+var MAX_CO = 4, EMAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,}$/;
+function split_(v, re) { return String(v || '').replace(/^'/, '').split(re).map(function (x) { return x.trim(); }).filter(Boolean); }
+function coNames_(o) { return split_(o.coNames, /[,;\n]+/); }
+function coEmails_(o) { return split_(o.coEmails, /[,;\s]+/).filter(function (e) { return EMAIL_RE.test(e); }); }
+// Main email first, then co-owners, no repeats.
+function allEmails_(o) {
+  var seen = {};
+  return [String(o.email || '').trim()].concat(coEmails_(o)).filter(function (e) {
+    var k = e.toLowerCase();
+    if (!e || seen[k]) return false;
+    return (seen[k] = true);
+  });
+}
+function ownerNames_(o) { return [String(o.name || '')].concat(coNames_(o)).filter(Boolean).join(' & '); }
+// The heldover group a team belongs to: the main owner's, else the first co-owner's that is on the Credits tab.
+function teamGroup_(groups, o) {
+  var emails = allEmails_(o);
+  for (var i = 0; i < emails.length; i++) {
+    for (var j = 0; j < groups.length; j++) if (groups[j].has(emails[i])) return groups[j];
+  }
+  return null;
+}
 var CHECK_SHADE = '#fff2cc';
 // Payment Method (Tom, Dec 1 2026): how each team paid. A dropdown on Entries and Commish Teams and on the phone page;
 // other text is allowed too. Teams fully covered by heldover winnings get "Heldover" automatically.
@@ -84,7 +110,8 @@ var TABS = {
 
 function doGet(e) {
   if (e && e.parameter && e.parameter.view === 'dashboard') return json_(dashboardData_());
-  return json_({ ok: true, message: 'FGT entry endpoint is running.' });
+  // The entry page shows its co-owner boxes only once the deployed script says it can save them.
+  return json_({ ok: true, message: 'FGT entry endpoint is running.', coOwners: true });
 }
 
 // Read-only data for the public dashboard (site/dashboard.html). PRIVACY: team names only. It never reads the
@@ -164,8 +191,22 @@ function doPost(e) {
     if (d.action === 'links') return sendLinks_(d); // "lost your link?" form
 
     var wantCheck = (d.golfers || []).some(function (g) { return g && g.unknown; });
-    var cred = d.action === 'edit' ? null : creditGroup_(clean_(d.email));
-    var addKeys = [].concat(late ? ['late'] : [], wantCheck ? ['check'] : [], cred ? ['credit'] : []);
+    // Co-owners. An older copy of the page sends none at all, which leaves a team's co-owners as they are.
+    var co = null;
+    if (Array.isArray(d.coOwners)) {
+      co = d.coOwners.map(function (p) {
+        return { name: String((p && p.name) || '').replace(/[,;&\s]+/g, ' ').trim().slice(0, 60), email: String((p && p.email) || '').trim() };
+      }).filter(function (p) { return p.name || p.email; });
+      if (co.length > MAX_CO) return json_({ ok: false, error: 'No more than ' + MAX_CO + ' co-owners.' });
+      if (co.some(function (p) { return !p.name || p.email.length > 100 || !EMAIL_RE.test(p.email); })) {
+        return json_({ ok: false, error: 'Each co-owner needs a name and a valid email.' });
+      }
+    }
+    var groups = [];
+    if (d.action !== 'edit') { try { groups = creditGroups_(); } catch (x) {} }
+    var cred = teamGroup_(groups, { email: clean_(d.email), coEmails: (co || []).map(function (p) { return p.email; }).join(', ') });
+    var addKeys = [].concat(late ? ['late'] : [], wantCheck ? ['check'] : [], cred ? ['credit'] : [],
+      co && co.length ? ['coNames', 'coEmails'] : []);
     var E = entries_(addKeys.length ? addKeys : null);
     var editRow = 0;
     if (d.action === 'edit') {
@@ -227,12 +268,20 @@ function doPost(e) {
 
     var vals = { name: name, phone: phone, email: email, address: address, team: team, points: total,
                  count: golfers.length, golfers: list, key: key, version: clean_(d.pointsVersion), check: unknownNames };
+    if (co) {
+      vals.coNames = clean_(co.map(function (p) { return p.name; }).join(', '));
+      var coList = co.map(function (p) { return p.email; }).join(', ');
+      vals.coEmails = /^[=+\-@]/.test(coList) ? "'" + coList : coList; // not clean_: it would cut a long list short
+    }
     if (editRow) return saveEdit_(E, editRow, vals, golfers);
 
     var entryId = Utilities.getUuid().slice(0, 8), code = newCode_();
     vals.time = new Date(); vals.id = entryId; vals.paid = false; vals.code = code;
     // Heldover winnings (Credits tab): this owner's nth team takes whatever credit is left after the earlier ones.
-    var credit = cred ? creditFor_(cred, rows.map(E.obj).filter(function (o) { return o.team && cred.has(o.email); }).length) : null;
+    var credit = cred ? creditFor_(cred, rows.map(E.obj).filter(function (o) {
+      var g = o.team && teamGroup_(groups, o);
+      return !!g && g.emails.join() === cred.emails.join();
+    }).length) : null;
     if (credit) { vals.credit = credit.text; vals.paid = credit.owe === 0; if (vals.paid) vals.method = 'Heldover'; }
     if (late) vals.late = late.after ? 'After ' + late.after + ' (those players blocked)' : 'During ' + late.during + ' (full credit)';
     E.sh.appendRow(E.toRow(vals));
@@ -249,12 +298,12 @@ function doPost(e) {
     } catch (x) {}
     // Confirmation email. Never fails the entry (Gmail limits personal accounts to about 100 emails a day).
     // A late team gets no edit link: entries are closed, so the link would not work.
-    try { sendConfirmation_(email, name, team, list, total, late ? null : code, false, credit); } catch (x) {}
+    try { sendConfirmation_(allEmails_(vals), ownerNames_(vals), team, list, total, late ? null : code, false, credit); } catch (x) {}
     if (late) {
       try {
         MailApp.sendEmail({ to: Session.getEffectiveUser().getEmail(), name: 'Fantasy Golf Tour', subject: 'FGT late entry: ' + team,
           body: 'A late team came in by your late-entry link' + (late.note ? ' for ' + late.note : '') + '.\n\nTeam: ' + team +
-            '\nName: ' + name + '\nGolfers: ' + list + '\nPoints: ' + total + '\nRule: ' + vals.late +
+            '\nName: ' + ownerNames_(vals) + '\nGolfers: ' + list + '\nPoints: ' + total + '\nRule: ' + vals.late +
             '\n\nThe link is used up. Lineups and Standings are updated; the event scores catch up at the next results post ' +
             '(or run FGT > Update event scores).' });
       } catch (x) {}
@@ -390,6 +439,7 @@ function loadEntry_(d) {
   return json_({
     ok: true, closed: entriesClosed_(), paid: o.paid === true, owe: oweFor_(o), credited: !!o.credit,
     entry: { name: plain(o.name), phone: plain(o.phone), email: plain(o.email), address: plain(o.address), teamName: plain(o.team),
+             coOwners: coEmails_(o).map(function (e, i) { return { name: coNames_(o)[i] || '', email: e }; }),
              golfers: golfersFromList_(o.golfers), unknown: String(o.check || '').split(', ').filter(Boolean) }
   });
 }
@@ -414,16 +464,19 @@ function saveEdit_(E, row, vals, golfers) {
     updateStanding_(entryId, vals.team, vals.name, vals.points, golfers.length);
   } catch (x) {}
   var owe = oweFor_(old);
-  try { sendConfirmation_(vals.email, vals.name, vals.team, vals.golfers, vals.points, code, true, { paid: old.paid === true, owe: owe, text: String(old.credit || '') }); } catch (x) {}
+  var now = { email: vals.email, name: vals.name,
+    coNames: vals.coNames === undefined ? old.coNames : vals.coNames, coEmails: vals.coEmails === undefined ? old.coEmails : vals.coEmails };
+  try { sendConfirmation_(allEmails_(now), ownerNames_(now), vals.team, vals.golfers, vals.points, code, true, { paid: old.paid === true, owe: owe, text: String(old.credit || '') }); } catch (x) {}
   try { refreshCommish_(); } catch (x) {}
-  // If the email address changed, tell the old address too, so a forwarded link can't quietly take a team.
-  var oldEmail = String(old.email).trim();
-  if (oldEmail && oldEmail.toLowerCase() !== String(vals.email).toLowerCase()) {
+  // Tell any address that was taken off the team, so a forwarded link can't quietly take it.
+  var kept = allEmails_(now).map(function (e) { return e.toLowerCase(); });
+  var dropped = allEmails_(old).filter(function (e) { return kept.indexOf(e.toLowerCase()) < 0; });
+  if (dropped.length) {
     try {
-      MailApp.sendEmail({ to: oldEmail, name: 'Fantasy Golf Tour', replyTo: CONTACT,
+      MailApp.sendEmail({ to: dropped.join(','), name: 'Fantasy Golf Tour', replyTo: CONTACT,
         subject: 'FGT team changed: ' + vals.team,
-        body: 'The FGT team "' + old.team + '" was just changed and its email address is now ' + vals.email + '.\n\n' +
-          'If that was not you, write to ' + CONTACT + ' right away.\n\nFantasy Golf Tour' });
+        body: 'The FGT team "' + old.team + '" was just changed and your email address is no longer on it. It now goes to ' +
+          kept.join(', ') + '.\n\nIf that was not expected, write to ' + CONTACT + ' right away.\n\nFantasy Golf Tour' });
     } catch (x) {}
   }
   return json_({ ok: true, edited: true, paid: old.paid === true, owe: owe, credited: !!old.credit });
@@ -472,7 +525,7 @@ function sendLinks_(d) {
   var E = entries_(), mine = [];
   E.rows().forEach(function (r, i) {
     var o = E.obj(r);
-    if (!o.team || String(o.email).trim().toLowerCase() !== email) return;
+    if (!o.team || !allEmails_(o).some(function (e) { return e.toLowerCase() === email; })) return;
     var code = String(o.code || '');
     if (!code) { code = newCode_(); E.sh.getRange(i + 2, E.c.code).setValue(code); }
     mine.push({ team: String(o.team).replace(/^'/, ''), name: String(o.name), code: code });
@@ -553,7 +606,8 @@ function tab_(name) {
 
 // Safe to run any time: creates missing tabs, adds the Entry ID header, fills the Golfers tab.
 function sendConfirmation_(email, name, team, list, total, code, edited, credit) {
-  var first = String(name).split(' ')[0];
+  var first = String(name).split(' & ').map(function (n) { return n.split(' ')[0]; }).join(' and ');
+  var to = [].concat(email).join(',');
   var body = [
     'Hi ' + first + ',',
     '',
@@ -576,7 +630,7 @@ function sendConfirmation_(email, name, team, list, total, code, edited, credit)
     'Good luck!',
     'Fantasy Golf Tour'
   ].join('\n');
-  MailApp.sendEmail({ to: email, subject: (edited ? 'FGT team changed: ' : 'FGT entry received: ') + team, body: body, name: 'Fantasy Golf Tour', replyTo: CONTACT });
+  MailApp.sendEmail({ to: to, subject: (edited ? 'FGT team changed: ' : 'FGT entry received: ') + team, body: body, name: 'Fantasy Golf Tour', replyTo: CONTACT });
 }
 
 // Sends one test confirmation to the script owner's own address, so Tom can see the email and approve Gmail access.
@@ -685,7 +739,8 @@ function applyCredits() {
     var n = 0;
     rows.forEach(function (r, i) {
       var o = E.obj(r);
-      if (!o.team || !g.has(o.email)) return;
+      var mine = o.team && teamGroup_(groups, o);
+      if (!mine || mine.emails.join() !== g.emails.join()) return;
       var c = creditFor_(g, n++);
       if (!c || o.credit) return;
       E.sh.getRange(i + 2, E.c.credit).setValue(c.text);
@@ -726,7 +781,7 @@ function emailUnpaidList(opts) {
   var unpaid = entered.filter(function (o) { return o.paid !== true; });
   var lines = unpaid.map(function (o, i) {
     var when = o.time instanceof Date ? Utilities.formatDate(o.time, tz, 'MMM d') : '';
-    return (i + 1) + '. ' + o.team + ' - ' + o.name + ' - ' + o.phone + ' - ' + o.email + (when ? ' (entered ' + when + ')' : '') +
+    return (i + 1) + '. ' + o.team + ' - ' + ownerNames_(o) + ' - ' + o.phone + ' - ' + allEmails_(o).join(', ') + (when ? ' (entered ' + when + ')' : '') +
       (o.dup ? ' [marked duplicate of row ' + o.dup + ']' : '') + (o.credit ? ' [' + o.credit + ']' : '');
   });
   if (opts.skipIfNone && !unpaid.length) return;
@@ -750,8 +805,8 @@ function emailUnpaidList(opts) {
 
 var COMMISH_TEAMS = 'Commish Teams', COMMISH_OWNERS = 'Commish Owners';
 var TEAM_HEAD = ['Entered', 'Team Name', 'Owner', 'Phone', 'Email', 'Paid', 'Payment Method', 'Points', '# Golfers', 'Lineup',
-                 'Check Names', 'Late Entry', 'Last Edited', 'Entry ID', 'Credit'];
-var OWNER_HEAD = ['Owner', 'Email', 'Phone', 'Address', 'Teams', 'Paid', 'Owed', 'Payment Methods', 'Team Names', 'First Entered'];
+                 'Check Names', 'Late Entry', 'Last Edited', 'Entry ID', 'Credit', 'Co-Owners', 'Co-Owner Emails'];
+var OWNER_HEAD = ['Owner', 'Email', 'Phone', 'Address', 'Teams', 'Paid', 'Owed', 'Payment Methods', 'Team Names', 'First Entered', 'Co-Owners'];
 function tcol_(h) { return TEAM_HEAD.indexOf(h) + 1; }
 // Settings B7: New team alerts. "Each" = an email the moment a team comes in (plus the hourly check for changed
 // teams), "Hourly" = one summary email per hour with anything new or changed, "Off" = none. Each uses two emails
@@ -805,7 +860,8 @@ function refreshCommish_() {
     .sort(function (a, b) { return ms_(b.time) - ms_(a.time) || b._i - a._i; }); // ties: lower row = newer
   var tRows = teams.map(function (o) {
     return [o.time, o.team, o.name, String(o.phone), o.email, o.paid === true, o.method || '', o.points, o.count, o.golfers,
-            o.check || '', o.late || '', o.edited || '', o.id, o.credit || ''];
+            o.check || '', o.late || '', o.edited || '', o.id, o.credit || '',
+            coNames_(o).join(', '), coEmails_(o).join(', ')];
   });
   var chk = tcol_('Check Names');
   writeCommish_(commishTab_(COMMISH_TEAMS), TEAM_HEAD, tRows,
@@ -826,7 +882,8 @@ function refreshCommish_() {
     return [last.name, last.email, String(last.phone), last.address || '', t.length, paid,
             t.reduce(function (s, o) { return s + oweFor_(o); }, 0),
             t.map(function (o) { return o.method; }).filter(function (m, i, a) { return m && a.indexOf(m) === i; }).join(', '),
-            t.map(function (o) { return o.team; }).join(', '), owners[k].first.time];
+            t.map(function (o) { return o.team; }).join(', '), owners[k].first.time,
+            t.reduce(function (all, o) { return all.concat(coNames_(o)); }, []).filter(function (n, i, a) { return a.indexOf(n) === i; }).join(', ')];
   }).sort(function (a, b) { return String(a[0]).localeCompare(String(b[0])); });
   writeCommish_(commishTab_(COMMISH_OWNERS), OWNER_HEAD, oRows, totals, function (sh, n) {
     sh.getRange(3, 3, n, 1).setNumberFormat('@');
@@ -889,8 +946,8 @@ function alertMode_() {
 function teamLines_(o, owners) {
   var tz = Session.getScriptTimeZone(), when = o.time instanceof Date ? Utilities.formatDate(o.time, tz, 'MMM d, h:mm a') : '';
   var others = (owners[ownerKey_(o)] || []).filter(function (t) { return t !== o.team; });
-  return [o.team + ' - ' + o.name + (when ? ' (' + when + ')' : ''),
-    '   ' + o.phone + ' · ' + o.email,
+  return [o.team + ' - ' + ownerNames_(o) + (when ? ' (' + when + ')' : ''),
+    '   ' + o.phone + ' · ' + allEmails_(o).join(', '),
     '   ' + o.points + ' points, ' + o.count + ' golfers: ' + o.golfers,
     '   Paid: ' + (o.paid === true ? 'yes' + (o.method ? ', ' + o.method : '') : 'not yet') + (o.credit ? ' (' + o.credit + ')' : '') + (o.check ? ' · CHECK NAMES: ' + o.check : '') + (o.late ? ' · Late: ' + o.late : '') +
       (others.length ? ' · Also owns: ' + others.join(', ') : '')].join('\n');
@@ -992,7 +1049,7 @@ function weeklyWinners_(E) {
     var ev = String(r[0]).trim(), o = byId[String(r[1])] || {}, s = sched[ev.toLowerCase()] || {}, k = winKey_(ev, r[1]);
     if (order.indexOf(ev) < 0) order.push(ev);
     return { event: ev, finish: s.finish || '', type: s.type || 'regular', rank: Number(r[4]) || 0, id: String(r[1]),
-             team: String(r[2]), owner: String(o.name || ''), phone: String(o.phone || ''), email: String(o.email || ''),
+             team: String(r[2]), owner: ownerNames_(o), phone: String(o.phone || ''), email: allEmails_(o).join(', '),
              method: String(o.method || ''), prize: Number(r[6]) || 0, money: Number(r[3]) || 0, paidOut: done[k] || '' };
   });
   list.forEach(function (w) {
@@ -1118,6 +1175,7 @@ function commishData_(d) {
   var E = entries_();
   var teams = E.rows().map(E.obj).filter(function (o) { return o.team; }).map(function (o) {
     return { id: String(o.id), team: String(o.team), owner: String(o.name), email: String(o.email), phone: String(o.phone),
+             coNames: coNames_(o), coEmails: coEmails_(o),
              paid: o.paid === true, points: Number(o.points) || 0, golfers: golferList_(o.golfers),
              entered: o.time instanceof Date ? o.time.toISOString() : String(o.time || ''),
              edited: o.edited instanceof Date ? o.edited.toISOString() : '', check: String(o.check || ''), late: String(o.late || ''),
@@ -1503,6 +1561,9 @@ function emailNewEntrantsCsv() {
     ')?\n\nYes = only new ones. No = everyone.', ui.ButtonSet.YES_NO) === ui.Button.NO;
   var E = entries_();
   var rows = E.rows().map(function (r) { var o = E.obj(r); return [o.time, o.name, o.phone, o.email, o.address, o.team]; });
+  E.rows().map(E.obj).forEach(function (o) {
+    coEmails_(o).forEach(function (e, i) { rows.push([o.time, coNames_(o)[i] || '', '', e, '', o.team]); });
+  });
   var cut = since && !all ? new Date(since) : null, seen = {};
   var out = rows.filter(function (r) {
     var e = String(r[3]).trim().toLowerCase();
@@ -1605,7 +1666,7 @@ function turnOnTimer() {
 function setupSheets() {
   // Finds the Entries columns by header (adding any that are missing at the right end). Headers are never
   // rewritten by position, so Tom's own column order is kept.
-  var E = entries_(['code', 'edited', 'late', 'check', 'credit', 'method']), n = E.sh.getLastRow() - 1;
+  var E = entries_(['code', 'edited', 'late', 'check', 'credit', 'method', 'coNames', 'coEmails']), n = E.sh.getLastRow() - 1;
   if (E.missing.length) {
     var m = 'Stopped: the Entries tab has no column headed ' + E.missing.map(function (h) { return '"' + h + '"'; }).join(', ') +
       '. Type that header above the right column (exact name), then run Set up tabs again. Nothing was changed.';
